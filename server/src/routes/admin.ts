@@ -532,7 +532,11 @@ export function createAdminRouter(ctx: AppContext, deps: { requireAdmin: Request
     ])
     if (!hotel || !subscription) throw notFound('Property not found.')
     const now = new Date()
-    const info = billingInfo({ ...subscription, suspendedAt: null, lockedAt: null }, now.getTime())
+    // Clearing a suspension must not inherit the stored READ_ONLY status, otherwise a valid trial or paid period stays locked.
+    const normalizedStatus = subscription.paidUntil
+      ? 'ACTIVE'
+      : (subscription.trialEndsAt && subscription.trialEndsAt.getTime() > now.getTime() ? 'TRIAL' : 'ACTIVE')
+    const info = billingInfo({ ...subscription, suspendedAt: null, lockedAt: null, status: normalizedStatus }, now.getTime())
     const status = info.stage === 'Trial' ? 'TRIAL' : info.stage === 'Read-only' ? 'READ_ONLY' : info.stage === 'Past due' ? 'PAST_DUE' : 'ACTIVE'
     const updated = await prisma.$transaction(async tx => {
       const next = await tx.subscription.update({ where: { hotelId }, data: { suspendedAt: null, lockedAt: null, status } })

@@ -54,7 +54,7 @@ export function billingInfo(sub: SubLike, now = Date.now()): BillingInfo {
   }
   if (sub.lockedAt) return { ...base, stage: 'Read-only', locked: true }
   if (sub.paidUntil) return unpaid(sub.paidUntil.getTime(), false)
-  if (sub.trialEndsAt && sub.status === 'TRIAL') return unpaid(sub.trialEndsAt.getTime(), true)
+  if (sub.trialEndsAt && (sub.status === 'TRIAL' || sub.status === 'READ_ONLY')) return unpaid(sub.trialEndsAt.getTime(), true)
   if (sub.status === 'READ_ONLY') return { ...base, stage: 'Read-only', locked: true }
   if (sub.status === 'PAST_DUE') {
     const end = (sub.paidUntil ?? sub.trialEndsAt)?.getTime() ?? now
