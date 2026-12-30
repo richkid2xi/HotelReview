@@ -1,3 +1,6 @@
+packages:
+  - '.'
+
 allowBuilds:
   # Optional telemetry script; not needed at install or build time.
   '@scarf/scarf': false
