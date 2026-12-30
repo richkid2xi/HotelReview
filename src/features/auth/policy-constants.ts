@@ -1,0 +1,1 @@
+export const currentPolicyVersion = 'prototype-2'

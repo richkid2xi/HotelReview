@@ -1,0 +1,554 @@
+// Revanta Phase 1 schema. All hotel data is scoped by hotelId.
+// Same-hotel relations use composite foreign keys (hotelId, id).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  OWNER
+  MANAGER
+  STAFF
+}
+
+enum MemberStatus {
+  INVITED
+  ACTIVE
+  DEACTIVATED
+  ARCHIVED
+}
+
+enum FormScope {
+  HOTEL
+  ZONE
+  SPOT
+}
+
+enum ReviewStatus {
+  NEW
+  READ
+  RESOLVED
+}
+
+enum NotificationKind {
+  LOW_RATING
+}
+
+enum Plan {
+  STARTER
+  GROWTH
+  PRO
+}
+
+enum BillingCycle {
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  READ_ONLY
+}
+
+enum PlatformRole {
+  ADMIN
+}
+
+enum InvoiceMethod {
+  PAYSTACK
+  MANUAL
+  BANK
+  CASH
+  MOMO
+}
+
+enum ReminderChannel {
+  EMAIL
+  SMS
+}
+
+enum ReminderKind {
+  TRIAL_EXPIRING
+  TRIAL_EXPIRED
+  PAST_DUE
+  EXPIRING
+  EXPIRED
+  MANUAL
+}
+
+enum ReminderStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+}
+
+enum OutboxChannel {
+  EMAIL
+  SMS
+}
+
+model Hotel {
+  id             String            @id @default(uuid()) @db.Uuid
+  name           String
+  city           String?
+  address        String?
+  contactEmail   String?
+  phone          String?
+  logoUrl        String?
+  timezone       String            @default("Africa/Accra")
+  lowAlerts      Boolean           @default(true)
+  summary        Boolean           @default(true)
+  createdAt      DateTime          @default(now())
+  users          User[]
+  userZones      UserZone[]
+  zones          Zone[]
+    spots         Spot[]
+  spotScans     SpotScan[]
+  templates     Template[]
+  forms          Form[]
+  formVersions   FormVersion[]
+  reviews        Review[]
+  answers        Answer[]
+  notes          ReviewNote[]
+  notifications  Notification[]
+  subscription   Subscription?
+  invoices       Invoice[]
+  auditLogs      AuditLog[]
+}
+
+// One hotel membership per Supabase identity. No passwords are stored here.
+model User {
+  id                  String         @id @default(uuid()) @db.Uuid
+  hotelId             String         @db.Uuid
+  authUserId          String?        @db.Uuid
+  name                String
+  email               String
+  phone               String?
+  role                Role
+  status              MemberStatus   @default(INVITED)
+  firstLogin          Boolean        @default(true)
+  restoreStatus       MemberStatus?
+  agreementVersion    String?
+  agreementAcceptedAt DateTime?
+  createdAt           DateTime       @default(now())
+  hotel               Hotel          @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  zones               UserZone[]
+  notes               ReviewNote[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+  readReviews         Review[]       @relation("ReviewReadBy")
+  resolvedReviews     Review[]       @relation("ReviewResolvedBy")
+
+  @@unique([hotelId, id])
+  @@unique([hotelId, authUserId])
+  @@unique([hotelId, email])
+  @@index([authUserId])
+  @@index([hotelId, status])
+}
+
+model UserZone {
+  hotelId String @db.Uuid
+  userId  String @db.Uuid
+  zoneId  String @db.Uuid
+  hotel   Hotel  @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  user    User   @relation(fields: [hotelId, userId], references: [hotelId, id], onDelete: Cascade)
+  zone    Zone   @relation(fields: [hotelId, zoneId], references: [hotelId, id], onDelete: Cascade)
+
+  @@id([hotelId, userId, zoneId])
+  @@index([hotelId, zoneId])
+}
+
+model Zone {
+  id        String     @id @default(uuid()) @db.Uuid
+  hotelId   String     @db.Uuid
+  name      String
+  position  Int        @default(0)
+  createdAt DateTime   @default(now())
+  hotel     Hotel      @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  spots     Spot[]
+  users     UserZone[]
+  forms     Form[]
+  reviews   Review[]
+
+  @@unique([hotelId, id])
+  @@unique([hotelId, name])
+}
+
+model Spot {
+  id          String        @id @default(uuid()) @db.Uuid
+  hotelId     String        @db.Uuid
+  zoneId      String        @db.Uuid
+  name        String
+  publicToken String        @unique
+  active      Boolean       @default(true)
+  scans       Int           @default(0)
+  createdAt   DateTime      @default(now())
+  hotel       Hotel         @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  zone        Zone          @relation(fields: [hotelId, zoneId], references: [hotelId, id], onDelete: Restrict)
+  forms       Form[]
+    reviews   Review[]
+  scansLog  SpotScan[]
+
+  @@unique([hotelId, id])
+  @@unique([hotelId, zoneId, name])
+  @@index([hotelId, zoneId])
+  @@index([hotelId, active])
+}
+
+// One row per QR scan, used for scan-to-review analytics.
+model SpotScan {
+  id         String   @id @default(uuid()) @db.Uuid
+  hotelId    String   @db.Uuid
+  spotId     String   @db.Uuid
+  deviceHash String?
+  createdAt  DateTime @default(now())
+  hotel     Hotel    @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  spot      Spot     @relation(fields: [hotelId, spotId], references: [hotelId, id], onDelete: Cascade)
+
+  @@index([hotelId, spotId, createdAt])
+  @@index([spotId, deviceHash, createdAt])
+  @@index([hotelId, createdAt])
+}
+
+model Template {
+  id        String   @id @default(uuid()) @db.Uuid
+  hotelId   String   @db.Uuid
+  name      String
+  questions Json
+  createdBy String?  @db.Uuid
+  createdAt DateTime @default(now())
+  hotel     Hotel    @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+
+  @@unique([hotelId, id])
+  @@unique([hotelId, name])
+}
+
+// Current draft for a scope. scopeKey: "hotel", "zone:<zoneId>", or "spot:<spotId>".
+model Form {
+  id             String        @id @default(uuid()) @db.Uuid
+  hotelId        String        @db.Uuid
+  scope          FormScope
+  scopeKey       String
+  zoneId         String?       @db.Uuid
+  spotId         String?       @db.Uuid
+  draftQuestions Json
+  updatedBy      String?       @db.Uuid
+  updatedAt      DateTime      @updatedAt
+  createdAt      DateTime      @default(now())
+  hotel          Hotel         @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  zone           Zone?         @relation(fields: [hotelId, zoneId], references: [hotelId, id], onDelete: Restrict)
+  spot           Spot?         @relation(fields: [hotelId, spotId], references: [hotelId, id], onDelete: Restrict)
+  versions       FormVersion[]
+
+  @@unique([hotelId, id])
+  @@unique([hotelId, scopeKey])
+  @@index([hotelId, scope])
+}
+
+// Immutable published snapshot. Old reviews keep their own answer text.
+model FormVersion {
+  id          String   @id @default(uuid()) @db.Uuid
+  hotelId     String   @db.Uuid
+  formId      String   @db.Uuid
+  version     Int
+  questions   Json
+  publishedBy String?  @db.Uuid
+  publishedAt DateTime @default(now())
+  hotel       Hotel    @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  form        Form     @relation(fields: [hotelId, formId], references: [hotelId, id], onDelete: Cascade)
+
+  @@unique([hotelId, id])
+  @@unique([hotelId, formId, version])
+  @@index([hotelId, formId, publishedAt])
+}
+
+model Review {
+  id             String         @id @default(uuid()) @db.Uuid
+  hotelId        String         @db.Uuid
+  spotId         String         @db.Uuid
+  zoneId         String         @db.Uuid
+  reference      String         @unique
+  guestName      String?
+  contact        String?
+  rating         Int
+  comment        String?
+  status         ReviewStatus   @default(NEW)
+  readAt         DateTime?
+  readById       String?        @db.Uuid
+  resolvedAt     DateTime?
+  resolvedById   String?        @db.Uuid
+  resolutionNote String?
+  deviceHash     String?
+  createdAt      DateTime       @default(now())
+  hotel          Hotel          @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  spot           Spot           @relation(fields: [hotelId, spotId], references: [hotelId, id], onDelete: Restrict)
+  zone           Zone           @relation(fields: [hotelId, zoneId], references: [hotelId, id], onDelete: Restrict)
+  readBy         User?          @relation("ReviewReadBy", fields: [hotelId, readById], references: [hotelId, id], onDelete: Restrict)
+  resolvedBy     User?          @relation("ReviewResolvedBy", fields: [hotelId, resolvedById], references: [hotelId, id], onDelete: Restrict)
+  answers        Answer[]
+  notes          ReviewNote[]
+  notifications  Notification[]
+
+  @@unique([hotelId, id])
+  @@index([hotelId, createdAt])
+  @@index([hotelId, status])
+  @@index([hotelId, zoneId])
+  @@index([hotelId, spotId])
+  @@index([hotelId, rating])
+  @@index([hotelId, spotId, deviceHash, createdAt])
+}
+
+model Answer {
+  id        String @id @default(uuid()) @db.Uuid
+  hotelId   String @db.Uuid
+  reviewId  String @db.Uuid
+  prompt    String
+  value     String
+  position  Int    @default(0)
+  hotel     Hotel  @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  review    Review @relation(fields: [hotelId, reviewId], references: [hotelId, id], onDelete: Cascade)
+
+  @@unique([hotelId, id])
+  @@index([hotelId, reviewId])
+}
+
+// Internal notes. Never returned by the public status lookup.
+model ReviewNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  hotelId   String   @db.Uuid
+  reviewId  String   @db.Uuid
+  authorId  String   @db.Uuid
+  body      String
+  createdAt DateTime @default(now())
+  hotel     Hotel    @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  review    Review   @relation(fields: [hotelId, reviewId], references: [hotelId, id], onDelete: Cascade)
+  author    User     @relation(fields: [hotelId, authorId], references: [hotelId, id], onDelete: Restrict)
+
+  @@index([hotelId, reviewId, createdAt])
+  @@index([hotelId, authorId])
+}
+
+model Notification {
+  id          String           @id @default(uuid()) @db.Uuid
+  hotelId     String           @db.Uuid
+  userId      String           @db.Uuid
+  kind        NotificationKind @default(LOW_RATING)
+  title       String
+  body        String
+  reviewId    String?          @db.Uuid
+  emailSentAt DateTime?
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+  hotel       Hotel            @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  user        User             @relation(fields: [hotelId, userId], references: [hotelId, id], onDelete: Cascade)
+  review      Review?          @relation(fields: [hotelId, reviewId], references: [hotelId, id], onDelete: Restrict)
+
+  @@unique([hotelId, id])
+  @@index([hotelId, userId, createdAt])
+  @@index([hotelId, readAt])
+}
+
+model Subscription {
+  id                     String             @id @default(uuid()) @db.Uuid
+  hotelId                String             @unique @db.Uuid
+  plan                   Plan               @default(GROWTH)
+  cycle                  BillingCycle       @default(MONTHLY)
+  status                 SubscriptionStatus @default(TRIAL)
+  trialEndsAt            DateTime?
+  paidUntil              DateTime?
+  lockedAt               DateTime?
+  suspendedAt            DateTime?
+  paystackCustomerCode   String?
+  paystackEmailToken     String?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+  hotel                  Hotel              @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  invoices               Invoice[]
+
+  @@unique([hotelId, id])
+}
+
+model Invoice {
+  id                String       @id @default(uuid()) @db.Uuid
+  hotelId           String       @db.Uuid
+  subscriptionId    String       @db.Uuid
+  number            String
+  amountMinor       Int
+  currency          String       @default("GHS") @db.Char(3)
+  status            String
+  paystackReference String?        @unique
+  method            InvoiceMethod  @default(PAYSTACK)
+  reference         String?        @unique
+  notes             String?
+  recordedBy        String?        @db.Uuid
+  periodStart       DateTime?
+  periodEnd         DateTime?
+  paidAt            DateTime?
+  createdAt         DateTime       @default(now())
+  hotel             Hotel          @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  subscription      Subscription   @relation(fields: [hotelId, subscriptionId], references: [hotelId, id], onDelete: Restrict)
+
+  @@unique([hotelId, id])
+  @@unique([hotelId, number])
+  @@index([hotelId, subscriptionId])
+  @@index([hotelId, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  hotelId   String   @db.Uuid
+  actorId   String?  @db.Uuid
+  action    String
+  target    String
+  details   String?
+  before    String?
+  after     String?
+  createdAt DateTime @default(now())
+  hotel     Hotel    @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  actor     User?    @relation(fields: [hotelId, actorId], references: [hotelId, id], onDelete: Restrict)
+
+  @@index([hotelId, createdAt])
+  @@index([hotelId, actorId])
+  @@index([hotelId, action])
+}
+
+// ---------- Platform admin (separate from hotel users) ----------
+
+model PlatformAdmin {
+  id           String       @id @default(uuid()) @db.Uuid
+  authUserId   String?      @unique @db.Uuid
+  email        String       @unique
+  name         String
+  role         PlatformRole @default(ADMIN)
+  mfaEnrolled  Boolean      @default(false)
+  active       Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+}
+
+model AdminAuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  adminId    String?  @db.Uuid
+  adminEmail String
+  action     String
+  hotelId    String?  @db.Uuid
+  target     String
+  details    String?
+  before     String?
+  after      String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([hotelId, createdAt])
+  @@index([adminId, createdAt])
+}
+
+// ---------- Jobs, rate limits, reminders and cache ----------
+
+model Job {
+  id          String    @id @default(uuid()) @db.Uuid
+  kind        String
+  payload     Json
+  status      JobStatus @default(PENDING)
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  runAt       DateTime  @default(now())
+  lockedAt    DateTime?
+  lastError   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, runAt])
+  @@index([kind, status])
+}
+
+model RateLimit {
+  key       String   @id
+  count     Int      @default(0)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model Reminder {
+  id         String          @id @default(uuid()) @db.Uuid
+  hotelId    String          @db.Uuid
+  channel    ReminderChannel
+  kind       ReminderKind
+  daysBefore Int?
+  recipient  String
+  subject    String?
+  body       String
+  status     ReminderStatus  @default(PENDING)
+  error      String?
+  dedupeKey  String          @unique
+  sentAt     DateTime?
+  createdAt  DateTime        @default(now())
+
+  @@index([hotelId, createdAt])
+  @@index([status])
+}
+
+model OutboxMessage {
+  id        String        @id @default(uuid()) @db.Uuid
+  hotelId   String?       @db.Uuid
+  channel   OutboxChannel
+  kind      String
+  recipient String
+  subject   String?
+  body      String
+  provider  String
+  createdAt DateTime      @default(now())
+
+  @@index([hotelId, createdAt])
+  @@index([recipient])
+}
+
+// Local-only password store for the fake auth adapter. Never used in production.
+model LocalAuthUser {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique
+  name         String
+  passwordHash String
+  isAdmin      Boolean   @default(false)
+  mfa          Boolean   @default(false)
+  bannedAt     DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model CacheEntry {
+  key       String   @id
+  value     Json
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+model SystemFeedback {
+  id        String   @id @default(uuid()) @db.Uuid
+  hotelId   String?  @db.Uuid
+  spotId    String?  @db.Uuid
+  rating    Int
+  comment   String?
+  createdAt DateTime @default(now())
+
+  @@index([hotelId, createdAt])
+  @@index([createdAt])
+}

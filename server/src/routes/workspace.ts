@@ -1,0 +1,140 @@
+import { Router } from 'express'
+import type { AppContext } from '../lib/access.js'
+import { requirePrisma } from '../lib/access.js'
+import { billingInfo } from '../lib/billing.js'
+import { can } from '../middleware/permissions.js'
+import { builtinTemplates } from '../lib/templates.js'
+import { auditOut, memberOut, parseQuestions, randomToken, reviewOut, zoneIdsFor, zoneOut } from './helpers.js'
+import type { AuthMember } from '../middleware/auth.js'
+import type { Forms, Template } from '../shared-frontend.js'
+
+export function createWorkspaceRouter(ctx: AppContext): Router {
+  const router = Router()
+
+  router.get('/', async (req, res) => {
+    const prisma = requirePrisma(ctx)
+    const member = req.member as AuthMember
+    const now = Date.now()
+    const zoneIds = await zoneIdsFor(prisma, member)
+    const canTeam = can(member.role, 'team')
+    const canQuestions = can(member.role, 'questions')
+    const canBilling = can(member.role, 'billing')
+    const canAudit = can(member.role, 'audit')
+
+    const [hotel, user, zones, spots, formsRows, customTemplates, membersRows, notifications, reviews, subscription, audits, users] = await Promise.all([
+      prisma.hotel.findUniqueOrThrow({ where: { id: member.hotelId } }),
+      prisma.user.findUniqueOrThrow({ where: { id: member.id }, include: { zones: { select: { zoneId: true } } } }),
+      prisma.zone.findMany({ where: { hotelId: member.hotelId, ...(member.role === 'OWNER' ? {} : { id: { in: member.zoneIds } }) }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }] }),
+      prisma.spot.findMany({ where: { hotelId: member.hotelId, zoneId: { in: zoneIds } }, orderBy: [{ createdAt: 'asc' }, { name: 'asc' }] }),
+      canQuestions
+        ? prisma.form.findMany({
+            where: { hotelId: member.hotelId },
+            include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+            orderBy: { createdAt: 'asc' },
+          })
+        : Promise.resolve([]),
+      prisma.template.findMany({ where: { hotelId: member.hotelId }, orderBy: { createdAt: 'asc' } }),
+      prisma.user.findMany({ where: { hotelId: member.hotelId }, include: { zones: { select: { zoneId: true } } }, orderBy: { createdAt: 'asc' } }),
+      prisma.notification.findMany({ where: { hotelId: member.hotelId, userId: member.id }, orderBy: { createdAt: 'desc' }, take: 50 }),
+      prisma.review.findMany({
+        where: { hotelId: member.hotelId, ...(member.role === 'OWNER' ? {} : { zoneId: { in: member.zoneIds } }) },
+        include: { answers: true, notes: { include: { author: { select: { name: true } } } } },
+        orderBy: { createdAt: 'desc' }, take: 500,
+      }),
+      prisma.subscription.findUnique({ where: { hotelId: member.hotelId } }),
+      canAudit
+        ? prisma.auditLog.findMany({ where: { hotelId: member.hotelId }, include: { actor: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 200 })
+        : Promise.resolve([]),
+      prisma.user.findMany({ where: { hotelId: member.hotelId }, select: { id: true, name: true } }),
+    ])
+
+    for (const spot of spots) {
+      if (/^[0-9a-f]{8}-/i.test(spot.publicToken)) {
+        let token = randomToken(18)
+        while (await prisma.spot.findUnique({ where: { publicToken: token } })) token = randomToken(18)
+        await prisma.spot.update({ where: { id: spot.id }, data: { publicToken: token } })
+        spot.publicToken = token
+      }
+    }
+    const spotIds = spots.map(spot => spot.id)
+    const names = new Map(users.map(item => [item.id, item.name]))
+    const [scanRows, invoices] = await Promise.all([
+      spots.length
+        ? prisma.spotScan.findMany({ where: { hotelId: member.hotelId, spotId: { in: spotIds }, createdAt: { gte: new Date(now - 60 * 86_400_000) } }, select: { spotId: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 5000 })
+        : Promise.resolve([]),
+      canBilling ? prisma.invoice.findMany({ where: { hotelId: member.hotelId }, orderBy: { createdAt: 'desc' }, take: 50 }) : Promise.resolve([]),
+    ])
+    const scansBySpot = new Map<string, number[]>()
+    for (const scan of scanRows) {
+      const list = scansBySpot.get(scan.spotId) ?? []
+      list.push(scan.createdAt.getTime())
+      scansBySpot.set(scan.spotId, list)
+    }
+
+    const forms: Record<string, unknown> = {}
+    if (canQuestions) {
+      const accessibleForms = formsRows.filter(row =>
+        member.role === 'OWNER' || row.scope === 'HOTEL' || (row.zoneId ? zoneIds.includes(row.zoneId) : row.spotId ? spotIds.includes(row.spotId) : false),
+      )
+      for (const row of accessibleForms) {
+        const latest = row.versions[0]
+        forms[row.scopeKey] = {
+          draft: { questions: parseQuestions(row.draftQuestions) },
+          published: latest ? { version: latest.version, questions: parseQuestions(latest.questions), publishedAt: latest.publishedAt.getTime(), publishedBy: latest.publishedBy ? names.get(latest.publishedBy) ?? 'Team' : undefined } : undefined,
+        }
+      }
+    }
+
+    const templates: Template[] = [
+      ...builtinTemplates(),
+      ...customTemplates.map(row => ({ id: row.id, name: row.name, questions: parseQuestions(row.questions), builtin: false })),
+    ]
+
+    const members = canTeam ? membersRows.map(memberOut) : membersRows.filter(item => item.status === 'ACTIVE').map(item => ({
+      id: item.id, name: item.name, email: '', role: memberOut(item).role, zones: item.zones.map(zone => zone.zoneId), status: memberOut(item).status, assignee: item.name.split(/\s+/)[0] ?? item.name, firstLogin: item.firstLogin, activity: [],
+    }))
+
+    const billing = canBilling && subscription ? {
+      plan: subscription.plan === 'STARTER' ? 'Starter' : subscription.plan === 'PRO' ? 'Pro' : 'Growth',
+      method: 'Paystack' as const,
+      cycle: subscription.cycle === 'YEARLY' ? 'Yearly' as const : 'Monthly' as const,
+      trialEnds: subscription.trialEndsAt?.getTime(), paidUntil: subscription.paidUntil?.getTime(),
+      manualLock: Boolean(subscription.lockedAt || subscription.suspendedAt), custom: false,
+    } : null
+
+    const billingState = subscription ? billingInfo(subscription, now) : null
+    const spotCount = spots.length
+
+    res.json({
+      member: memberOut(user),
+      preferences: {
+        hotel: hotel.name, address: hotel.address ?? '', contactEmail: hotel.contactEmail ?? '', phone: hotel.phone ?? '',
+        logo: hotel.logoUrl ?? '', lowAlerts: hotel.lowAlerts, summary: hotel.summary, name: user.name, email: user.email,
+        city: hotel.city ?? '', type: undefined as string | undefined,
+      },
+      zones: zones.map(zoneOut),
+      spots: spots.map(spot => ({ id: spot.id, zone: spot.zoneId, name: spot.name, scans: spot.scans, active: spot.active, publicToken: spot.publicToken, scanTimes: scansBySpot.get(spot.id) ?? [] })),
+      forms: forms as Forms,
+      templates,
+      members,
+      notifications: notifications.map(item => ({
+        id: item.id, at: item.createdAt.getTime(), kind: 'low-rating' as const, title: item.title, body: item.body,
+        email: Boolean(item.emailSentAt), read: Boolean(item.readAt), userId: item.userId, reviewId: item.reviewId ?? undefined,
+      })),
+      reviews: reviews.map(review => reviewOut(review, now)),
+      billing,
+      billingView: billingState ? { stage: billingState.stage, locked: billingState.locked, readOnly: billingState.locked } : null,
+      invoices: invoices.map(invoice => ({
+        id: invoice.id, number: invoice.number, amountMinor: invoice.amountMinor, amount: invoice.amountMinor / 100, currency: invoice.currency,
+        status: invoice.status, method: invoice.method, reference: invoice.reference ?? invoice.paystackReference ?? undefined,
+        date: invoice.paidAt ? invoice.paidAt.getTime() : invoice.createdAt.getTime(), periodStart: invoice.periodStart?.getTime(), periodEnd: invoice.periodEnd?.getTime(),
+      })),
+      audit: audits.map(row => auditOut(row)),
+      setup: [] as string[],
+      limits: { spotLimit: subscription ? (billingState?.activeTrial ? 50 : subscription.plan === 'PRO' ? 150 : subscription.plan === 'STARTER' ? 15 : 50) : 50, spotCount },
+      serverNow: now,
+    })
+  })
+
+  return router
+}
