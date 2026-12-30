@@ -12,7 +12,7 @@ export function getPrisma(env?: Pick<Env, 'databaseUrl'>): PrismaClient | null {
   const url = env ? env.databaseUrl : process.env.DATABASE_URL
   if (!url) return null
   if (client && clientUrl === url) return client
-  client = new PrismaClient({ datasources: { db: { url } }, log: ['warn', 'error'] })
+  client = new PrismaClient({ datasources: { db: { url } }, transactionOptions: { maxWait: 10_000, timeout: 30_000 }, log: ['warn', 'error'] })
   clientUrl = url
   return client
 }
