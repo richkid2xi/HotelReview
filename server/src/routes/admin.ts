@@ -71,6 +71,35 @@ export function createAdminRouter(ctx: AppContext, deps: { requireAdmin: Request
   const router = Router()
   router.use(deps.requireAdmin)
 
+  router.get('/me', (req, res) => {
+    res.json({ admin: req.admin })
+  })
+
+  router.get('/overview', async (req, res) => {
+    const prisma = requirePrisma(ctx)
+    const now = Date.now()
+    const since = new Date(now - 30 * 86_400_000)
+    const [properties, subscriptions, members, spots, reviews30d, reminders, plans] = await Promise.all([
+      prisma.hotel.count(),
+      prisma.subscription.findMany({ select: { status: true, plan: true, cycle: true, trialEndsAt: true, paidUntil: true, lockedAt: true, suspendedAt: true } }),
+      prisma.user.count(),
+      prisma.spot.count(),
+      prisma.review.count({ where: { createdAt: { gte: since } } }),
+      prisma.reminder.count(),
+      prisma.subscription.groupBy({ by: ['plan'], _count: { _all: true } }),
+    ])
+    const stages: Record<string, number> = { Trial: 0, Active: 0, 'Past due': 0, 'Read-only': 0 }
+    let suspended = 0
+    for (const sub of subscriptions) {
+      const info = billingInfo(sub, now)
+      stages[info.stage] = (stages[info.stage] ?? 0) + 1
+      if (info.suspended) suspended += 1
+    }
+    const planCounts: Record<string, number> = { STARTER: 0, GROWTH: 0, PRO: 0 }
+    for (const row of plans) planCounts[row.plan] = row._count._all
+    res.json({ properties, members, spots, reviews30d, reminders, suspended, stages, plans: planCounts })
+  })
+
   router.get('/properties', async (req, res) => {
     const prisma = requirePrisma(ctx)
     const query = z.object({ q: z.string().trim().max(120).optional(), page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(25) }).parse(req.query)

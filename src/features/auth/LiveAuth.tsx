@@ -9,6 +9,7 @@ import { currentPolicyVersion } from './policy-constants'
 import { PolicyNotices } from './Policy'
 import { PolicyDialog } from './Policy'
 import { api, ApiError, setToken } from '@/data/api'
+import type { AdminProfile } from '@/data/api'
 import { getFriendlyErrorMessage } from '@/lib/errors'
 
 const link = 'inline-flex min-h-11 items-center rounded-md text-left font-semibold text-accent hover:underline underline-offset-4'
@@ -29,9 +30,10 @@ function message(error: unknown) {
   return getFriendlyErrorMessage(error)
 }
 
-export function LiveAccess({ light, toggleTheme, logo, onSignedIn }: {
+export function LiveAccess({ light, toggleTheme, logo, onSignedIn, onAdminSignedIn }: {
   light: boolean; toggleTheme: () => void; logo: ReactNode;
   onSignedIn: (token: string, member: Member, requiresPasswordChange: boolean) => void
+  onAdminSignedIn: (token: string, admin: AdminProfile) => void
 }) {
   const [screen, setScreen] = useState<'login' | 'signup' | 'forgot' | 'sent'>('login')
   const [email, setEmail] = useState('')
@@ -63,7 +65,12 @@ export function LiveAccess({ light, toggleTheme, logo, onSignedIn }: {
         setInfo('')
         try {
           const result = await api.signIn(email.trim(), String(data.get('password') ?? ''))
-          if (result.kind === 'admin') { setInfo('Platform admin accounts use the Admin API directly. There is no admin UI.'); return }
+          if (result.kind === 'admin') {
+            if (remember) { try { localStorage.setItem('revanta.remember', email.trim()) } catch { /* Storage may be unavailable. */ } }
+            setToken(result.token)
+            onAdminSignedIn(result.token, result.admin)
+            return
+          }
           if (remember) { try { localStorage.setItem('revanta.remember', email.trim()) } catch { /* Storage may be unavailable. */ } }
           setToken(result.token)
           onSignedIn(result.token, result.member, result.requiresPasswordChange)

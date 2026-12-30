@@ -22,8 +22,9 @@ import { billingStatus } from '@/features/settings/plans'
 import { Reviews } from '@/features/reviews/Reviews'
 import { mean, withCurrentDay } from '@/features/reviews/review-metrics'
 import { cleanForms } from '@/features/questions/presets'
-import { api, ApiError, getToken, setToken } from '@/data/api'
-import type { WorkspaceData } from '@/data/api'
+import AdminApp from '@/features/admin/AdminApp'
+import { api, ApiError, getToken, setToken, getStoredAdmin, setStoredAdmin } from '@/data/api'
+import type { AdminProfile, WorkspaceData } from '@/data/api'
 import { ActionDialog, Avatar, Badge, Button, Empty, field, Select } from '@/ui/workspace'
 import type { DialogAction } from '@/ui/workspace'
 import { card, control } from '@/ui/tokens'
@@ -66,6 +67,7 @@ export default function LiveApp() {
   const [route, setRoute] = useState(getRoute)
   useEffect(() => { const changed = () => setRoute(getRoute()); window.addEventListener('popstate', changed); return () => window.removeEventListener('popstate', changed) }, [])
   const [token, setTokenState] = useState(() => getToken())
+  const [admin, setAdmin] = useState<AdminProfile | null>(() => (getToken() ? getStoredAdmin() : null))
   const [member, setMember] = useState<Member | null>(null)
   const [needsChange, setNeedsChange] = useState(false)
   const [data, setData] = useState<WorkspaceData | null>(null)
@@ -75,7 +77,7 @@ export default function LiveApp() {
   const toggleTheme = () => setLight(v => !v)
   const signOut = useCallback(async () => {
     try { await api.signOut() } catch { /* The session is cleared locally either way. */ }
-    setToken(''); setTokenState(''); setMember(null); setData(null); setNeedsChange(false)
+    setToken(''); setTokenState(''); setMember(null); setData(null); setNeedsChange(false); setAdmin(null); setStoredAdmin(null)
     window.history.replaceState(null, '', '/login'); setRoute(getRoute())
   }, [])
   const load = useCallback(async (activeToken: string, signal?: AbortSignal) => {
@@ -85,7 +87,7 @@ export default function LiveApp() {
   }, [])
   const reload = useCallback(() => load(token), [token, load])
   useEffect(() => {
-    if (!token) { setLoading(false); return }
+    if (!token || admin) { setLoading(false); return }
     const controller = new AbortController()
     setLoading(true)
     load(token, controller.signal).catch((error: unknown) => {
@@ -96,11 +98,12 @@ export default function LiveApp() {
       } else setBootError(errText(error))
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [token, load, attempt])
+  }, [token, load, attempt, admin])
 
   if (route.startsWith('guest/') || route.startsWith('review/') || route.startsWith('status')) return <LiveGuestRoute />
-  if (!token) return <LiveAccess light={light} toggleTheme={toggleTheme} logo={<Logo />} onSignedIn={(newToken, newMember, requiresChange) => {
-    setToken(newToken); setTokenState(newToken); setMember(newMember); setNeedsChange(requiresChange)
+  if (admin && token) return <AdminApp admin={admin} light={light} toggleTheme={toggleTheme} signOut={signOut} />
+  if (!token) return <LiveAccess light={light} toggleTheme={toggleTheme} logo={<Logo />} onAdminSignedIn={(newToken, profile) => { setToken(newToken); setTokenState(newToken); setStoredAdmin(profile); setAdmin(profile); setNeedsChange(false); setBootError(''); window.history.replaceState(null, '', '/admin') }} onSignedIn={(newToken, newMember, requiresChange) => {
+    setToken(newToken); setTokenState(newToken); setMember(newMember); setNeedsChange(requiresChange); setStoredAdmin(null); setAdmin(null)
     window.history.replaceState(null, '', requiresChange ? '/change-password' : '/dashboard'); setRoute(getRoute())
   }} />
   if (needsChange && member) return <LiveChangePassword light={light} toggleTheme={toggleTheme} logo={<Logo />} member={member}     firstLogin onDone={updated => { setMember(updated); setNeedsChange(false); window.history.replaceState(null, '', '/dashboard'); setRoute(getRoute()); setAttempt(n => n + 1) }} cancel={() => void signOut()} />

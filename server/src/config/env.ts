@@ -39,6 +39,14 @@ const rawSchema = z.object({
   SMTP_USER: optionalText,
   SMTP_PASS: optionalText,
   SMTP_FROM: optionalText,
+  ADMIN_MFA_REQUIRED: z.preprocess(value => {
+    if (typeof value === 'boolean') return value
+    if (typeof value !== 'string' || value.trim() === '') return undefined
+    const clean = value.trim().toLowerCase()
+    if (['true', '1', 'yes'].includes(clean)) return true
+    if (['false', '0', 'no'].includes(clean)) return false
+    return value
+  }, z.boolean().default(true)),
   TWILIO_ACCOUNT_SID: optionalText,
   TWILIO_AUTH_TOKEN: optionalText,
   TWILIO_FROM_NUMBER: optionalText,
@@ -75,6 +83,7 @@ export type Env = {
   smtpUser?: string
   smtpPass?: string
   smtpFrom?: string
+  adminMfaRequired: boolean
   emailProvider: 'smtp' | 'resend' | null
   twilioAccountSid?: string
   twilioAuthToken?: string
@@ -133,6 +142,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     smtpUser: data.SMTP_USER,
     smtpPass: data.SMTP_PASS,
     smtpFrom: data.SMTP_FROM,
+    adminMfaRequired: data.ADMIN_MFA_REQUIRED,
     emailProvider,
     twilioAccountSid: data.TWILIO_ACCOUNT_SID,
     twilioAuthToken: data.TWILIO_AUTH_TOKEN,

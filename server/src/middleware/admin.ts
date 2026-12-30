@@ -23,8 +23,7 @@ export function createRequireAdmin(deps: { env: Env; verifyToken: TokenVerifier 
       if (!prisma) return next(unauthorized('Admin access is unavailable.'))
       const admin = await prisma.platformAdmin.findUnique({ where: { authUserId: user.id } })
       if (!admin || !admin.active) return next(forbidden('Platform admin access is required.', 'ADMIN_REQUIRED'))
-      if (!user.mfa && !admin.mfaEnrolled) return next(forbidden('Two-factor authentication is required for admin access.', 'MFA_REQUIRED'))
-      if (!user.mfa) return next(forbidden('Two-factor authentication is required for admin access.', 'MFA_REQUIRED'))
+      if (deps.env.adminMfaRequired && !user.mfa) return next(forbidden('Two-factor authentication is required for admin access.', 'MFA_REQUIRED'))
       req.admin = { id: admin.id, email: admin.email, name: admin.name, role: admin.role, mfa: true }
       next()
     } catch (error) {
