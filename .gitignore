@@ -23,3 +23,6 @@ server/.pgtest/
 # beside it.
 /.plugins/
 /.opencode-skills/
+
+.vercel
+.env*
