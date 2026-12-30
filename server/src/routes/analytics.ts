@@ -9,6 +9,7 @@ import { localSummary } from '../adapters/other.js'
 import type { AiSummaryInput } from '../adapters/types.js'
 import type { AuthMember } from '../middleware/auth.js'
 import { forbidden } from '../lib/errors.js'
+import { lockedSince } from '../lib/billing.js'
 
 const querySchema = z.object({
   period: z.coerce.number().int().min(1).max(365).default(30),
@@ -45,8 +46,11 @@ export function createAnalyticsRouter(ctx: AppContext, deps: { requireAnalytics:
       if (!(await prisma.zone.count({ where: { id: query.zoneId, hotelId: member.hotelId } }))) throw forbidden('This zone is outside your access.')
     }
     const now = Date.now()
+    const subscription = await prisma.subscription.findUnique({ where: { hotelId: member.hotelId } })
+    const cutoff = lockedSince(subscription, now)
+    const cutoffDate = cutoff ?? new Date('9999-12-31T00:00:00.000Z')
     const zoneScope = [...zoneIds].sort().join(',') || 'none'
-    const cacheKey = `analytics:${member.hotelId}:${zoneScope}:${query.period}`
+    const cacheKey = `analytics:${member.hotelId}:${zoneScope}:${query.period}:${cutoffDate.getTime()}`
     if (ctx.env.cacheTtlSeconds > 0) {
       const cached = await prisma.cacheEntry.findUnique({ where: { key: cacheKey } })
       if (cached && cached.expiresAt.getTime() > now) {
@@ -56,7 +60,7 @@ export function createAnalyticsRouter(ctx: AppContext, deps: { requireAnalytics:
     }
     const from = new Date(now - query.period * 86_400_000)
     const prevFrom = new Date(now - 2 * query.period * 86_400_000)
-    const baseWhere: Prisma.ReviewWhereInput = { hotelId: member.hotelId, zoneId: { in: zoneIds } }
+    const baseWhere: Prisma.ReviewWhereInput = { hotelId: member.hotelId, zoneId: { in: zoneIds }, flagged: false, AND: [{ createdAt: { lt: cutoffDate } }] }
     const spots = await prisma.spot.findMany({ where: { hotelId: member.hotelId, zoneId: { in: zoneIds } }, select: { id: true, name: true, zoneId: true } })
     const spotIds = spots.map(spot => spot.id)
     const [hotel, current, previous, ratingRows, statusRows, zones, zoneRows, spotRows, scans, previousScans, resolvedAvg, prevResolvedAvg] = await Promise.all([
@@ -70,8 +74,8 @@ export function createAnalyticsRouter(ctx: AppContext, deps: { requireAnalytics:
       spotIds.length ? prisma.review.groupBy({ by: ['spotId'], where: { ...baseWhere, spotId: { in: spotIds }, createdAt: { gte: from } }, _count: { _all: true }, _avg: { rating: true } }) : Promise.resolve([]),
       spotIds.length ? prisma.spotScan.count({ where: { hotelId: member.hotelId, spotId: { in: spotIds }, createdAt: { gte: from } } }) : Promise.resolve(0),
       spotIds.length ? prisma.spotScan.count({ where: { hotelId: member.hotelId, spotId: { in: spotIds }, createdAt: { gte: prevFrom, lt: from } } }) : Promise.resolve(0),
-      prisma.$queryRaw<{ hours: number | null }[]>`SELECT AVG(EXTRACT(EPOCH FROM ("resolvedAt" - "createdAt")) / 3600.0)::float AS hours FROM "Review" WHERE "hotelId" = ${member.hotelId}::uuid AND "zoneId" = ANY(${zoneIds}::uuid[]) AND "resolvedAt" IS NOT NULL AND "createdAt" >= ${from}`,
-      prisma.$queryRaw<{ hours: number | null }[]>`SELECT AVG(EXTRACT(EPOCH FROM ("resolvedAt" - "createdAt")) / 3600.0)::float AS hours FROM "Review" WHERE "hotelId" = ${member.hotelId}::uuid AND "zoneId" = ANY(${zoneIds}::uuid[]) AND "resolvedAt" IS NOT NULL AND "createdAt" >= ${prevFrom} AND "createdAt" < ${from}`,
+      prisma.$queryRaw<{ hours: number | null }[]>`SELECT AVG(EXTRACT(EPOCH FROM ("resolvedAt" - "createdAt")) / 3600.0)::float AS hours FROM "Review" WHERE "hotelId" = ${member.hotelId}::uuid AND "zoneId" = ANY(${zoneIds}::uuid[]) AND "flagged" = false AND "createdAt" >= ${from} AND "createdAt" < ${cutoffDate}`,
+      prisma.$queryRaw<{ hours: number | null }[]>`SELECT AVG(EXTRACT(EPOCH FROM ("resolvedAt" - "createdAt")) / 3600.0)::float AS hours FROM "Review" WHERE "hotelId" = ${member.hotelId}::uuid AND "zoneId" = ANY(${zoneIds}::uuid[]) AND "flagged" = false AND "createdAt" >= ${prevFrom} AND "createdAt" < ${from} AND "createdAt" < ${cutoffDate}`,
     ])
     const lowRatings = await prisma.review.count({ where: { ...baseWhere, createdAt: { gte: from }, rating: { lte: 3 } } })
     const openLowRatings = await prisma.review.count({ where: { ...baseWhere, createdAt: { gte: from }, rating: { lte: 3 }, status: { not: 'RESOLVED' } } })
@@ -79,7 +83,7 @@ export function createAnalyticsRouter(ctx: AppContext, deps: { requireAnalytics:
     const [lowReviews, highReviews, trendRows] = await Promise.all([
       prisma.review.findMany({ where: { ...baseWhere, createdAt: { gte: from }, rating: { lte: 3 } }, select: { comment: true, answers: { select: { prompt: true, value: true } } }, take: 500 }),
       prisma.review.findMany({ where: { ...baseWhere, createdAt: { gte: from }, rating: { gte: 4 } }, select: { comment: true, answers: { select: { prompt: true, value: true } } }, take: 500 }),
-      prisma.$queryRaw<{ day: Date; count: bigint; average: number | null }[]>`SELECT date_trunc('day', "createdAt") AS day, COUNT(*)::int AS count, AVG(rating)::float AS average FROM "Review" WHERE "hotelId" = ${member.hotelId}::uuid AND "zoneId" = ANY(${zoneIds}::uuid[]) AND "createdAt" >= ${from} GROUP BY 1 ORDER BY 1`,
+      prisma.$queryRaw<{ day: Date; count: bigint; average: number | null }[]>`SELECT date_trunc('day', "createdAt") AS day, COUNT(*)::int AS count, AVG(rating)::float AS average FROM "Review" WHERE "hotelId" = ${member.hotelId}::uuid AND "zoneId" = ANY(${zoneIds}::uuid[]) AND "flagged" = false AND "createdAt" >= ${from} AND "createdAt" < ${cutoffDate} GROUP BY 1 ORDER BY 1`,
     ])
     const complaintValues = lowReviews.flatMap(review => {
       const topicAnswers = review.answers.filter(answer => /wrong|improve|went wrong/i.test(answer.prompt) && answer.value.trim() && answer.value.length < 120).map(answer => answer.value)
@@ -112,7 +116,7 @@ export function createAnalyticsRouter(ctx: AppContext, deps: { requireAnalytics:
       hotelName: hotel.name, periodDays: query.period, totalReviews: count, averageRating: average, lowRatings, openLowRatings,
       complaints, praise, zones: zoneTable.map(zone => ({ name: zone.name, reviews: zone.reviews, average: zone.average, low: zone.low })),
     }
-    const aiCacheKey = `ai-summary:${member.hotelId}:${zoneScope}:${query.period}:${new Date(now).toISOString().slice(0, 10)}`
+    const aiCacheKey = `ai-summary:${member.hotelId}:${zoneScope}:${query.period}:${cutoffDate.getTime()}:${new Date(now).toISOString().slice(0, 10)}`
     const aiCached = await prisma.cacheEntry.findUnique({ where: { key: aiCacheKey } })
     const aiValue = aiCached && aiCached.expiresAt.getTime() > now ? aiCached.value as { text: string; source: 'ai' | 'local'; generatedAt: string } : null
     const fallbackText = localSummary(aiInput)

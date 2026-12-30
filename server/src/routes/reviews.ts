@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client'
 import type { AppContext } from '../lib/access.js'
 import { assertWritable, assertZoneAccess, requirePrisma, writeAudit } from '../lib/access.js'
 import { badRequest, forbidden, notFound } from '../lib/errors.js'
+import { isReviewLocked, lockedSince } from '../lib/billing.js'
 import { can } from '../middleware/permissions.js'
 import { reviewStatusFromLabel, reviewOut, toCsv, zoneIdsFor } from './helpers.js'
 import type { AuthMember } from '../middleware/auth.js'
@@ -25,8 +26,8 @@ const actionSchema = z.object({
   note: z.string().max(1000).optional(),
 })
 
-function reviewWhere(member: AuthMember, zoneIds: string[], filters: z.infer<typeof listSchema>): Prisma.ReviewWhereInput {
-  const where: Prisma.ReviewWhereInput = { hotelId: member.hotelId }
+function reviewWhere(member: AuthMember, zoneIds: string[], filters: z.infer<typeof listSchema>, cutoff: Date | null = null): Prisma.ReviewWhereInput {
+  const where: Prisma.ReviewWhereInput = { hotelId: member.hotelId, flagged: false }
   if (member.role !== 'OWNER') where.zoneId = { in: member.zoneIds }
   if (filters.zoneId) where.zoneId = filters.zoneId
   if (filters.spotId) where.spotId = filters.spotId
@@ -41,8 +42,14 @@ function reviewWhere(member: AuthMember, zoneIds: string[], filters: z.infer<typ
       { spot: { name: { contains: q, mode: 'insensitive' } } },
     ]
   }
+  if (cutoff) where.AND = [{ createdAt: { lt: cutoff } }]
   void zoneIds
   return where
+}
+
+async function cutoffFor(prisma: ReturnType<typeof requirePrisma>, hotelId: string): Promise<Date | null> {
+  const sub = await prisma.subscription.findUnique({ where: { hotelId } })
+  return lockedSince(sub)
 }
 
 const include = { answers: true, notes: { include: { author: { select: { name: true } } } } } as const
@@ -59,7 +66,8 @@ export function createReviewsRouter(ctx: AppContext, deps: { requireReviews: imp
       if (!(await prisma.zone.count({ where: { id: filters.zoneId, hotelId: member.hotelId } }))) throw forbidden('This zone is outside your access.')
     }
     const zoneIds = await zoneIdsFor(prisma, member)
-    const where = reviewWhere(member, zoneIds, filters)
+    const cutoff = await cutoffFor(prisma, member.hotelId)
+    const where = reviewWhere(member, zoneIds, filters, cutoff)
     const [total, rows] = await Promise.all([
       prisma.review.count({ where }),
       prisma.review.findMany({ where, include, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (filters.page - 1) * filters.pageSize, take: filters.pageSize }),
@@ -77,8 +85,9 @@ export function createReviewsRouter(ctx: AppContext, deps: { requireReviews: imp
       if (!(await prisma.zone.count({ where: { id: filters.zoneId, hotelId: member.hotelId } }))) throw forbidden('This zone is outside your access.')
     }
     const zoneIds = await zoneIdsFor(prisma, member)
+    const cutoff = await cutoffFor(prisma, member.hotelId)
     const rows = await prisma.review.findMany({
-      where: reviewWhere(member, zoneIds, filters), include: { spot: { select: { name: true } }, zone: { select: { name: true } }, answers: true },
+      where: reviewWhere(member, zoneIds, filters, cutoff), include: { spot: { select: { name: true } }, zone: { select: { name: true } }, answers: true },
       orderBy: { createdAt: 'desc' }, take: 5000,
     })
     const csv = toCsv(
@@ -90,13 +99,44 @@ export function createReviewsRouter(ctx: AppContext, deps: { requireReviews: imp
     res.send(csv)
   })
 
+  // Locked reviews: counts per zone and date only. Never content.
+  router.get('/locked', deps.requireReviews, async (req, res) => {
+    const prisma = requirePrisma(ctx)
+    const member = req.member as AuthMember
+    const cutoff = await cutoffFor(prisma, member.hotelId)
+    if (!cutoff) { res.json({ locked: false, total: 0, since: null, byZone: [], byDate: [] }); return }
+    const zoneIds = await zoneIdsFor(prisma, member)
+    const where: Prisma.ReviewWhereInput = {
+      hotelId: member.hotelId, flagged: false, createdAt: { gte: cutoff }, zoneId: { in: zoneIds },
+    }
+    const [total, byZoneRows, rows, zones] = await Promise.all([
+      prisma.review.count({ where }),
+      prisma.review.groupBy({ by: ['zoneId'], where, _count: { _all: true } }),
+      prisma.review.findMany({ where, select: { createdAt: true }, orderBy: { createdAt: 'desc' }, take: 20_000 }),
+      prisma.zone.findMany({ where: { hotelId: member.hotelId, id: { in: zoneIds } }, select: { id: true, name: true } }),
+    ])
+    const names = new Map(zones.map(zone => [zone.id, zone.name]))
+    const byDate = new Map<string, number>()
+    for (const row of rows) {
+      const day = row.createdAt.toISOString().slice(0, 10)
+      byDate.set(day, (byDate.get(day) ?? 0) + 1)
+    }
+    res.json({
+      locked: true, total, since: cutoff.getTime(),
+      byZone: byZoneRows.map(row => ({ zoneId: row.zoneId, zoneName: names.get(row.zoneId) ?? 'Zone', count: row._count._all })).sort((a, b) => b.count - a.count),
+      byDate: [...byDate.entries()].map(([date, count]) => ({ date, count })).sort((a, b) => (a.date < b.date ? 1 : -1)),
+    })
+  })
+
   router.patch('/:id', deps.requireReviews, async (req, res) => {
     const prisma = requirePrisma(ctx)
     const member = req.member as AuthMember
     const id = z.string().uuid().parse(req.params.id)
     const body = actionSchema.parse(req.body)
     const existing = await prisma.review.findFirst({ where: { id, hotelId: member.hotelId }, include })
-    if (!existing) throw notFound('Review not found.')
+    if (!existing || existing.flagged) throw notFound('Review not found.')
+    const cutoff = await cutoffFor(prisma, member.hotelId)
+    if (isReviewLocked(existing, cutoff)) throw forbidden('This review is locked until the workspace is renewed.', 'REVIEW_LOCKED')
     assertZoneAccess(member, existing.zoneId)
     await assertWritable(prisma, member.hotelId)
     const now = new Date()
@@ -147,9 +187,12 @@ export function createNotificationsRouter(ctx: AppContext): Router {
   router.get('/', async (req, res) => {
     const prisma = requirePrisma(ctx)
     const member = req.member as AuthMember
+    const cutoff = await cutoffFor(prisma, member.hotelId)
+    const base: Prisma.NotificationWhereInput = { hotelId: member.hotelId, userId: member.id }
+    if (cutoff) base.AND = [{ OR: [{ reviewId: null }, { review: { createdAt: { lt: cutoff } } }] }]
     const [rows, unread] = await Promise.all([
-      prisma.notification.findMany({ where: { hotelId: member.hotelId, userId: member.id }, orderBy: { createdAt: 'desc' }, take: 50 }),
-      prisma.notification.count({ where: { hotelId: member.hotelId, userId: member.id, readAt: null } }),
+      prisma.notification.findMany({ where: base, orderBy: { createdAt: 'desc' }, take: 50 }),
+      prisma.notification.count({ where: { ...base, readAt: null } }),
     ])
     res.json({
       unread,

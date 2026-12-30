@@ -19,8 +19,9 @@ export type AuthMember = {
   phone?: string | null
   zoneIds: string[]
   firstLogin?: boolean
+  sessionsRevokedAt?: number | null
 }
-export type TokenVerifier = (token: string) => Promise<{ id: string; email?: string; mfa?: boolean } | null>
+export type TokenVerifier = (token: string) => Promise<{ id: string; email?: string; mfa?: boolean; iat?: number } | null>
 export type MemberLoader = (authUserId: string, hotelId?: string) => Promise<AuthMember | null>
 
 /** Verify a Supabase access token with the project's Auth server. */
@@ -31,7 +32,10 @@ export function createSupabaseVerifier(env: Env): TokenVerifier {
     client ??= createClient(env.supabaseUrl, env.supabaseAnonKey, { auth: { persistSession: false, autoRefreshToken: false } })
     const { data, error } = await client.auth.getUser(token)
     if (error || !data.user) return null
-    return { id: data.user.id }
+    try {
+      const claims = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as { iat?: number }
+      return { id: data.user.id, iat: typeof claims.iat === 'number' ? claims.iat * 1000 : undefined }
+    } catch { return { id: data.user.id } }
   }
 }
 
@@ -52,6 +56,7 @@ export function createMemberLoader(env: Pick<Env, 'databaseUrl'>): MemberLoader 
     return {
       id: row.id, hotelId: row.hotelId, authUserId, role: row.role, status: row.status,
       name: row.name, email: row.email, phone: row.phone, zoneIds: row.zones.map(zone => zone.zoneId), firstLogin: row.firstLogin,
+      sessionsRevokedAt: row.sessionsRevokedAt?.getTime() ?? null,
     }
   }
 }
@@ -85,6 +90,9 @@ export function createRequireAuth(deps: AuthDeps): RequestHandler {
       }
       const member = await load(user.id, hotelId)
       if (!member) return next(forbidden('No active membership was found for this account.'))
+      if (member.sessionsRevokedAt && (user.iat ?? 0) < member.sessionsRevokedAt) {
+        return next(unauthorized('Your session was revoked. Sign in again.', 'SESSION_REVOKED'))
+      }
       req.member = member
       req.authUser = { id: user.id, mfa: Boolean(user.mfa) }
       next()

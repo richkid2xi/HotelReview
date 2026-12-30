@@ -38,6 +38,7 @@ enum ReviewStatus {
 
 enum NotificationKind {
   LOW_RATING
+  ANNOUNCEMENT
 }
 
 enum Plan {
@@ -60,6 +61,15 @@ enum SubscriptionStatus {
 
 enum PlatformRole {
   ADMIN
+  SUPPORT
+  FINANCE
+}
+
+enum TicketStatus {
+  OPEN
+  PENDING
+  RESOLVED
+  CLOSED
 }
 
 enum InvoiceMethod {
@@ -114,6 +124,7 @@ model Hotel {
   timezone       String            @default("Africa/Accra")
   lowAlerts      Boolean           @default(true)
   summary        Boolean           @default(true)
+  archivedAt     DateTime?
   createdAt      DateTime          @default(now())
   users          User[]
   userZones      UserZone[]
@@ -146,6 +157,10 @@ model User {
   restoreStatus       MemberStatus?
   agreementVersion    String?
   agreementAcceptedAt DateTime?
+  lastLoginAt         DateTime?
+  otpHash             String?
+  otpExpiresAt        DateTime?
+  sessionsRevokedAt   DateTime?
   createdAt           DateTime       @default(now())
   hotel               Hotel          @relation(fields: [hotelId], references: [id], onDelete: Restrict)
   zones               UserZone[]
@@ -198,6 +213,7 @@ model Spot {
   publicToken String        @unique
   active      Boolean       @default(true)
   scans       Int           @default(0)
+  hourlyLimit Int           @default(20)
   createdAt   DateTime      @default(now())
   hotel       Hotel         @relation(fields: [hotelId], references: [id], onDelete: Restrict)
   zone        Zone          @relation(fields: [hotelId, zoneId], references: [hotelId, id], onDelete: Restrict)
@@ -295,6 +311,11 @@ model Review {
   resolvedById   String?        @db.Uuid
   resolutionNote String?
   deviceHash     String?
+  ipHash         String?
+  flagged        Boolean        @default(false)
+  flagReason     String?
+  flaggedAt      DateTime?
+  flaggedBy      String?        @db.Uuid
   createdAt      DateTime       @default(now())
   hotel          Hotel          @relation(fields: [hotelId], references: [id], onDelete: Restrict)
   spot           Spot           @relation(fields: [hotelId, spotId], references: [hotelId, id], onDelete: Restrict)
@@ -436,9 +457,115 @@ model PlatformAdmin {
   email        String       @unique
   name         String
   role         PlatformRole @default(ADMIN)
+  permissions  String[]     @default([])
   mfaEnrolled  Boolean      @default(false)
   active       Boolean      @default(true)
   createdAt    DateTime     @default(now())
+}
+
+model AdminNote {
+  id         String   @id @default(uuid()) @db.Uuid
+  hotelId    String   @db.Uuid
+  adminId    String?  @db.Uuid
+  adminEmail String
+  body       String
+  createdAt  DateTime @default(now())
+
+  @@index([hotelId, createdAt])
+}
+
+model SupportTicket {
+  id             String       @id @default(uuid()) @db.Uuid
+  hotelId        String?      @db.Uuid
+  hotelName      String?
+  subject        String
+  body           String
+  status         TicketStatus @default(OPEN)
+  priority       String       @default("NORMAL")
+  assigneeId     String?      @db.Uuid
+  assigneeEmail  String?
+  createdByEmail String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([status, createdAt])
+  @@index([hotelId])
+}
+
+model SupportTicketEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  ticketId    String   @db.Uuid
+  authorId    String?  @db.Uuid
+  authorEmail String
+  kind        String   @default("NOTE")
+  body        String
+  createdAt   DateTime @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+model Announcement {
+  id             String   @id @default(uuid()) @db.Uuid
+  title          String
+  body           String
+  audience       String   @default("ALL")
+  inApp          Boolean  @default(true)
+  email          Boolean  @default(false)
+  filterJson     String?
+  recipientsCount Int     @default(0)
+  createdByEmail String
+  createdAt      DateTime @default(now())
+}
+
+model PlatformTemplate {
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String   @unique
+  questions      Json
+  isDefault      Boolean  @default(false)
+  position       Int      @default(0)
+  updatedByEmail String?
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+}
+
+model ViewAsSession {
+  id         String    @id @default(uuid()) @db.Uuid
+  adminId    String    @db.Uuid
+  adminEmail String
+  hotelId    String    @db.Uuid
+  reason     String
+  expiresAt  DateTime
+  endedAt    DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([adminId, createdAt])
+  @@index([hotelId])
+}
+
+model WebhookEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  provider       String   @default("paystack")
+  event          String
+  reference      String?
+  ok             Boolean  @default(true)
+  signatureValid Boolean  @default(true)
+  error          String?
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([ok, createdAt])
+}
+
+model ApiErrorLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  method    String
+  path      String
+  status    Int
+  code      String?
+  message   String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }
 
 model AdminAuditLog {

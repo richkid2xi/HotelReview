@@ -25,7 +25,7 @@ try {
   console.log(`Applied ${entries.length} migrations. Running tests...`)
   const url = `postgresql://postgres:postgres@127.0.0.1:${port}/revanta_test`
   code = await new Promise(resolve => {
-    const child = spawn(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', ...process.argv.slice(2), 'test/app.test.ts', 'test/auth.test.ts', 'test/env.test.ts', 'test/permissions.test.ts', 'test/integration.test.ts'], {
+    const child = spawn(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', ...process.argv.slice(2), 'test/app.test.ts', 'test/auth.test.ts', 'test/env.test.ts', 'test/permissions.test.ts', 'test/integration.test.ts', 'test/admin-platform.test.ts'], {
       stdio: 'inherit',
       env: {
         ...process.env,

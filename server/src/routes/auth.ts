@@ -9,8 +9,9 @@ import { badRequest, conflict, forbidden, unauthorized } from '../lib/errors.js'
 import { enqueueJob } from '../lib/jobs.js'
 import { defaultHotelQuestions, zoneSpotNames } from '../lib/templates.js'
 import { passwordResetEmail } from '../lib/email-templates.js'
-import { memberOut, randomToken } from './helpers.js'
+import { memberOut, parseQuestions, randomToken } from './helpers.js'
 import type { AuthMember } from '../middleware/auth.js'
+import { verifyPassword } from '../adapters/auth-fake.js'
 
 const passwordSchema = z.string().min(12, 'Use at least 12 characters.').max(200)
 const emailSchema = z.string().trim().toLowerCase().email('Enter a valid work email.').max(254)
@@ -59,13 +60,19 @@ export function createAuthRouter(ctx: AppContext, deps: { requireAuth: RequestHa
       }),
     ])
     if (admin && admin.active) {
-      res.json({ token: result.token, kind: 'admin', admin: { id: admin.id, email: admin.email, name: admin.name, role: admin.role }, mfa: result.mfa })
+      res.json({ token: result.token, kind: 'admin', admin: { id: admin.id, email: admin.email, name: admin.name, role: admin.role, permissions: admin.permissions }, mfa: result.mfa })
       return
     }
     if (!user) throw forbidden('No workspace was found for this account. Start a free trial.', 'NO_MEMBERSHIP')
     if (user.status === 'DEACTIVATED' || user.status === 'ARCHIVED') throw forbidden('This account is inactive. Contact your workspace owner.', 'ACCOUNT_INACTIVE')
     if (user.status === 'INVITED' && !user.firstLogin) throw forbidden('This invitation is not active.', 'ACCOUNT_INACTIVE')
+    // One-time passwords expire and must be changed at login.
+    if (user.otpExpiresAt) {
+      if (user.otpExpiresAt.getTime() < Date.now()) throw unauthorized('This one-time password has expired. Ask Revanta support for a new one.', 'OTP_EXPIRED')
+      if (!user.otpHash || !verifyPassword(body.password, user.otpHash)) throw unauthorized('Email or password is incorrect.', 'INVALID_CREDENTIALS')
+    }
     // Do not block the response on the audit write.
+    void prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } }).catch(() => undefined)
     void prisma.auditLog.create({ data: { hotelId: user.hotelId, actorId: user.id, action: 'Sign-in', target: 'Revanta workspace', details: 'Member signed in.' } })
       .catch(error => ctx.logger.warn('Sign-in audit write failed.', { message: error instanceof Error ? error.message : 'unknown' }))
     res.json({ token: result.token, kind: 'member', member: memberOut(user), requiresPasswordChange: user.firstLogin })
@@ -102,7 +109,9 @@ export function createAuthRouter(ctx: AppContext, deps: { requireAuth: RequestHa
       token = created.token
     }
     const now = new Date()
-    const hotelQuestions = defaultHotelQuestions()
+    const platformDefault = await prisma.platformTemplate.findFirst({ where: { isDefault: true }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }] })
+    const hotelQuestions = platformDefault ? parseQuestions(platformDefault.questions) : defaultHotelQuestions()
+    if (!hotelQuestions.length) hotelQuestions.push(...defaultHotelQuestions())
     const created = await prisma.$transaction(async tx => {
       const hotel = await tx.hotel.create({
         data: { name: body.hotel, city: body.city, address: body.city, contactEmail: body.email, phone: body.phone, timezone: 'Africa/Accra' },
@@ -157,7 +166,7 @@ export function createAuthRouter(ctx: AppContext, deps: { requireAuth: RequestHa
     const updated = await prisma.$transaction(async tx => {
       const user = await tx.user.update({
         where: { id: member.id },
-        data: { firstLogin: false, status: member.status === 'INVITED' ? 'ACTIVE' : member.status },
+        data: { firstLogin: false, status: member.status === 'INVITED' ? 'ACTIVE' : member.status, otpHash: null, otpExpiresAt: null },
         include: { zones: { select: { zoneId: true } } },
       })
       await tx.auditLog.create({ data: { hotelId: member.hotelId, actorId: member.id, action: 'Account security', target: user.name, details: member.firstLogin ? 'Temporary password replaced. Account is now Active.' : 'Password updated from account settings.' } })

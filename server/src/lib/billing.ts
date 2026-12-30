@@ -1,5 +1,5 @@
 import type { BillingCycle, Plan, Subscription } from '@prisma/client'
-import type { PrismaClient } from '@prisma/client'
+import type { Prisma, PrismaClient } from '@prisma/client'
 
 export const DAY_MS = 86_400_000
 export const CURRENCY = 'GHS'
@@ -65,6 +65,31 @@ export function billingInfo(sub: SubLike, now = Date.now()): BillingInfo {
 
 export function isReadOnly(sub: SubLike, now = Date.now()): boolean {
   return billingInfo(sub, now).locked
+}
+
+/**
+ * When the workspace is locked, reviews created at or after this instant are locked.
+ * Reviews before it stay readable. Returns null when the workspace is not locked.
+ */
+export function lockedSince(sub: SubLike, now = Date.now()): Date | null {
+  if (!sub || !isReadOnly(sub, now)) return null
+  if (sub.suspendedAt) return sub.suspendedAt
+  if (sub.lockedAt) return sub.lockedAt
+  const end = sub.paidUntil ?? sub.trialEndsAt
+  if (!end) return new Date(0)
+  return new Date(end.getTime() + 7 * DAY_MS)
+}
+
+/** Prisma filter that keeps locked reviews out of every hotel-facing query. */
+export function visibleReviewWhere(cutoff: Date | null): Prisma.ReviewWhereInput {
+  const base: Prisma.ReviewWhereInput = { flagged: false }
+  if (!cutoff) return base
+  return { ...base, createdAt: { lt: cutoff } }
+}
+
+/** True when a review's content must stay hidden from the hotel. */
+export function isReviewLocked(review: { createdAt: Date }, cutoff: Date | null): boolean {
+  return Boolean(cutoff && review.createdAt.getTime() >= cutoff.getTime())
 }
 
 /** Spot limit for a subscription. Trials and active workspaces use the plan limit; trial defaults to Growth. */

@@ -173,15 +173,34 @@ export function fakeCheckoutHandler(ctx: AppContext): RequestHandler {
 
 /** Raw-body Paystack webhook handler. Signature, amount and duplicate checks live here. */
 export async function handlePaystackWebhook(ctx: AppContext, rawBody: Buffer, signature: string | undefined) {
-  requirePrisma(ctx)
-  if (!ctx.adapters.payment.verifyWebhook(rawBody, signature)) throw unauthorized('Invalid Paystack signature.', 'INVALID_WEBHOOK_SIGNATURE')
-  const event = ctx.adapters.payment.parseWebhook(rawBody)
-  if (event.event !== 'charge.success' || event.status !== 'success') return { ok: true, ignored: true }
-  if (!event.reference) throw badRequest('Missing payment reference.', 'INVALID_WEBHOOK')
-  const result = await completePaystackPayment(ctx, {
-    reference: event.reference, amountMinor: event.amountMinor, currency: event.currency, customerCode: event.customerCode, paidAt: event.paidAt,
-  })
-  return { ok: true, duplicate: result.duplicate }
+  const prisma = requirePrisma(ctx)
+  const record = async (data: { event: string; reference?: string | null; ok: boolean; signatureValid?: boolean; error?: string | null }) => {
+    try { await prisma.webhookEvent.create({ data: { provider: 'paystack', event: data.event, reference: data.reference ?? null, ok: data.ok, signatureValid: data.signatureValid ?? true, error: data.error ?? null } }) } catch { /* Logging must never break webhook handling. */ }
+  }
+  if (!ctx.adapters.payment.verifyWebhook(rawBody, signature)) {
+    await record({ event: 'unknown', ok: false, signatureValid: false, error: 'Invalid Paystack signature.' })
+    throw unauthorized('Invalid Paystack signature.', 'INVALID_WEBHOOK_SIGNATURE')
+  }
+  let eventName = 'unknown'
+  let reference: string | null = null
+  try {
+    const event = ctx.adapters.payment.parseWebhook(rawBody)
+    eventName = event.event || 'unknown'
+    reference = event.reference || null
+    if (event.event !== 'charge.success' || event.status !== 'success') {
+      await record({ event: eventName, reference, ok: true })
+      return { ok: true, ignored: true }
+    }
+    if (!event.reference) throw badRequest('Missing payment reference.', 'INVALID_WEBHOOK')
+    const result = await completePaystackPayment(ctx, {
+      reference: event.reference, amountMinor: event.amountMinor, currency: event.currency, customerCode: event.customerCode, paidAt: event.paidAt,
+    })
+    await record({ event: eventName, reference, ok: true })
+    return { ok: true, duplicate: result.duplicate }
+  } catch (error) {
+    await record({ event: eventName, reference, ok: false, error: error instanceof Error ? error.message.slice(0, 500) : 'Webhook failed.' })
+    throw error
+  }
 }
 
 export const billingHelpers = { assertWritable, assertZoneAccess, Prisma }

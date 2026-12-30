@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express'
+import type { PrismaClient } from '@prisma/client'
 import { ZodError } from 'zod'
 import { AppError } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
@@ -8,7 +9,11 @@ export const notFoundHandler: RequestHandler = (_req, res) => {
 }
 
 /** Turn errors into the shared envelope: { error: { code, message } }. */
-export function createErrorHandler(logger: Logger): ErrorRequestHandler {
+export function createErrorHandler(logger: Logger, db?: PrismaClient | null): ErrorRequestHandler {
+  const logApiError = (method: string, path: string, status: number, code: string | null, message: string) => {
+    if (!db) return
+    void db.apiErrorLog.create({ data: { method, path: path.slice(0, 300), status, code, message: message.slice(0, 500) } }).catch(() => undefined)
+  }
   return (error, req, res, next) => {
     if (res.headersSent) { next(error); return }
     if (error instanceof ZodError) {
@@ -16,6 +21,7 @@ export function createErrorHandler(logger: Logger): ErrorRequestHandler {
       return
     }
     if (error instanceof AppError) {
+      if (error.status >= 500) logApiError(req.method, req.path, error.status, error.code, error.message)
       res.status(error.status).json({ error: { code: error.code, message: error.message } })
       return
     }
@@ -28,10 +34,11 @@ export function createErrorHandler(logger: Logger): ErrorRequestHandler {
       res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'The request body is too large.' } })
       return
     }
+    const message = error instanceof Error ? error.message : 'unknown'
     logger.error('Unhandled request error.', {
-      requestId: req.requestId, method: req.method, path: req.path,
-      message: error instanceof Error ? error.message : 'unknown',
+      requestId: req.requestId, method: req.method, path: req.path, message,
     })
+    logApiError(req.method, req.path, 500, 'INTERNAL_ERROR', message)
     res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Request failed.' } })
   }
 }

@@ -55,7 +55,7 @@ export function createSupabaseAuthAdapter(env: Env): AuthAdapter {
       const user = await response.json() as { id?: string; email?: string }
       if (!user.id) return null
       const claims = decodeJwtPayload(token)
-      const verified: AuthUser = { id: user.id, email: user.email ?? '', mfa: claims.aal === 'aal2' }
+      const verified: AuthUser = { id: user.id, email: user.email ?? '', mfa: claims.aal === 'aal2', iat: typeof claims.iat === 'number' ? claims.iat * 1000 : 0 }
       const expiresAt = typeof claims.exp === 'number' ? claims.exp * 1000 : now + verifyCacheMs
       const ttl = Math.max(5_000, Math.min(verifyCacheMs, expiresAt - now))
       if (verifiedTokens.size > 5_000) {
@@ -85,6 +85,12 @@ export function createSupabaseAuthAdapter(env: Env): AuthAdapter {
       const properties = data.properties as { action_link?: string } | undefined
       return properties?.action_link ? { link: properties.action_link } : null
     },
+    async resendVerification(email) {
+      const clean = email.trim().toLowerCase()
+      const { error } = await admin.auth.resend({ type: 'signup', email: clean })
+      if (error) throw new AppError(502, 'VERIFICATION_RESEND_FAILED', error.message)
+      return { sent: true }
+    },
     async ban(authUserId) {
       const { error } = await admin.auth.admin.updateUserById(authUserId, { ban_duration: '876000h' })
       if (error) throw new AppError(502, 'AUTH_BAN_FAILED', error.message)
@@ -101,7 +107,7 @@ export function createSupabaseAuthAdapter(env: Env): AuthAdapter {
 export function createDisabledAuthAdapter(): AuthAdapter {
   const fail = async (): Promise<never> => { throw new AppError(503, 'AUTH_NOT_CONFIGURED', 'Sign-in is not configured on this server.') }
   return {
-    mode: 'disabled', signUp: fail, signIn: fail, verifyToken: fail, createUser: fail, setPassword: fail, updateEmail: fail, requestPasswordReset: fail, ban: fail, unban: fail,
+    mode: 'disabled', signUp: fail, signIn: fail, verifyToken: fail, createUser: fail, setPassword: fail, updateEmail: fail, requestPasswordReset: fail, resendVerification: fail, ban: fail, unban: fail,
   }
 }
 

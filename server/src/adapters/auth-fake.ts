@@ -20,7 +20,7 @@ export function verifyPassword(password: string, stored: string): boolean {
   return actual.length === expected.length && timingSafeEqual(actual, expected)
 }
 
-type TokenPayload = { sub: string; email: string; exp: number; mfa: boolean }
+type TokenPayload = { sub: string; email: string; exp: number; mfa: boolean; iat: number }
 
 /**
  * Local-only auth adapter. Stores scrypt password hashes and signs HMAC tokens.
@@ -34,7 +34,7 @@ export function createLocalAuthAdapter(prisma: PrismaClient, envSecret: string, 
     return `${body}.${sig}`
   }
   const tokenFor = (user: { id: string; email: string; isAdmin: boolean; mfa: boolean }) => sign({
-    sub: user.id, email: user.email, exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS, mfa: user.mfa && user.isAdmin,
+    sub: user.id, email: user.email, exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_SECONDS, mfa: user.mfa && user.isAdmin, iat: Date.now(),
   })
   const adapter: AuthAdapter = {
     mode: 'local',
@@ -65,7 +65,7 @@ export function createLocalAuthAdapter(prisma: PrismaClient, envSecret: string, 
       const user = await prisma.localAuthUser.findUnique({ where: { id: payload.sub } })
       if (!user) return null
       // Banned users are rejected by the membership lookup (403) until they sign in again (401).
-      return { id: user.id, email: user.email, mfa: Boolean(payload.mfa && user.isAdmin && user.mfa) }
+      return { id: user.id, email: user.email, mfa: Boolean(payload.mfa && user.isAdmin && user.mfa), iat: typeof payload.iat === 'number' ? payload.iat : 0 }
     },
     async createUser({ email, name, password }) {
       const clean = email.trim().toLowerCase()
@@ -94,6 +94,9 @@ export function createLocalAuthAdapter(prisma: PrismaClient, envSecret: string, 
       const temporaryPassword = Array.from(bytes, value => alphabet[value % alphabet.length]).join('')
       await prisma.localAuthUser.update({ where: { id: user.id }, data: { passwordHash: hashPassword(temporaryPassword) } })
       return { temporaryPassword }
+    },
+    async resendVerification() {
+      return { sent: true }
     },
     async ban(authUserId) {
       await prisma.localAuthUser.updateMany({ where: { id: authUserId }, data: { bannedAt: new Date() } })

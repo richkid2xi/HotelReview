@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { api } from '@/data/api'
 import type { AdminAuditRow, AdminFeedback, AdminList, AdminReminderRow } from '@/data/api'
 import { card } from '@/ui/tokens'
-import { Badge, DataList, Empty, Panel, Select } from '@/ui/workspace'
-import { Pagination, formatDateTime } from './AdminUi'
+import { Badge, Button, DataList, Empty, Panel, Select, field } from '@/ui/workspace'
+import { Pagination, formatDateTime, useDebounced } from './AdminUi'
 
 type OnError = (error: unknown, setError: (message: string) => void) => void
 
@@ -90,28 +90,40 @@ export function FeedbackPage({ refreshKey, onError }: { refreshKey: number; onEr
   </div>
 }
 
+const auditActions: (string | [string, string])[] = [['', 'All actions'], 'property.create', 'property.update', 'property.plan', 'property.extend', 'property.suspend', 'property.reactivate', 'property.archive', 'property.restore', 'property.invite', 'payment.record', 'reminder.send', 'view-as.start', 'view-as.end', 'admin.create', 'admin.update', 'admin.deactivate', 'user.reset-link', 'user.one-time-password', 'user.resend-verification', 'user.unlock', 'user.revoke-sessions', 'ticket.create', 'ticket.update', 'ticket.note', 'announcement.send', 'template.save', 'template.update', 'template.delete', 'abuse.flag', 'abuse.unflag', 'abuse.spot-update', 'abuse.spot-regenerate']
+
 export function AuditPage({ refreshKey, onError }: { refreshKey: number; onError: OnError }) {
   const [page, setPage] = useState(1)
+  const [query, setQuery] = useState('')
+  const search = useDebounced(query)
+  const [action, setAction] = useState('')
   const [data, setData] = useState<AdminList<AdminAuditRow> | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState<AdminAuditRow>()
+  useEffect(() => { setPage(1) }, [search, action])
   useEffect(() => {
     let alive = true
     setLoading(true)
-    api.adminAudit({ page, pageSize: 15 })
+    api.adminAudit({ q: search || undefined, action: action || undefined, page, pageSize: 15 })
       .then(result => { if (alive) { setData(result); setError('') } })
       .catch((err: unknown) => { if (alive) onError(err, setError) })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [page, refreshKey, onError])
+  }, [search, action, page, refreshKey, onError])
+  const exportCsv = () => { api.adminDownload(`/admin/audit/export?${new URLSearchParams({ ...(search ? { q: search } : {}), ...(action ? { action } : {}) }).toString()}`, 'revanta-audit-log.csv').catch((err: unknown) => onError(err, setError)) }
   return <div className="grid gap-4">
+    <section className={`${card} flex flex-wrap items-center gap-2 px-4 py-3`}>
+      <input type="search" aria-label="Search audit log" placeholder="Search admin, target or details…" className={`${field} w-full sm:w-72`} value={query} onChange={event => setQuery(event.target.value)} />
+      <Select name="Audit action" value={action} options={auditActions} onChange={setAction} />
+      <div className="ml-auto"><Button icon="download" onClick={exportCsv}>Export CSV</Button></div>
+    </section>
     {error && <p role="alert" className="text-urgent">{error}</p>}
     <section aria-label="Admin audit log" className={`${card} @container/list overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading audit log…</p> : data && <>
         <DataList columns={['Time', 'Admin', 'Action', 'Target', 'Details']} widths="1fr 1.2fr 1.1fr 1fr 1.5fr"
           select={id => setSelected(data.items.find(item => item.id === id))} active={selected?.id}
-          empty="No admin activity yet."
+          empty="No admin activity matches these filters."
           rows={data.items.map(item => ({
             id: item.id,
             cells: [formatDateTime(item.time), item.adminEmail, <Badge>{item.action}</Badge>, item.target, <span className="line-clamp-2 text-muted">{item.details || '—'}</span>],

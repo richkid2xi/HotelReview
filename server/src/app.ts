@@ -180,6 +180,6 @@ export function createApp(deps: AppDeps = {}): Express {
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, docsOptions))
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, docsOptions))
   app.use(notFoundHandler)
-  app.use(createErrorHandler(logger))
+  app.use(createErrorHandler(logger, prisma))
   return app
 }

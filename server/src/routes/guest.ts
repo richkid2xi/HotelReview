@@ -7,6 +7,7 @@ import { AppError, badRequest, notFound } from '../lib/errors.js'
 import { enqueueJob } from '../lib/jobs.js'
 import { lowRatingAlertEmail } from '../lib/email-templates.js'
 import { defaultHotelQuestions } from '../lib/templates.js'
+import { isReadOnly } from '../lib/billing.js'
 import { generateReference, hashDevice, normalizeReference, parseQuestions, reviewStatusLabel } from './helpers.js'
 import type { Question } from '../shared-types.js'
 
@@ -29,6 +30,7 @@ async function publishedQuestionsForSpot(prisma: ReturnType<typeof requirePrisma
 }
 
 const COOLDOWN_MS = 6 * 3_600_000
+const IP_HOURLY_LIMIT = 60
 
 export function createGuestRouter(ctx: AppContext, deps: { guestLimiter: RequestHandler; lookupLimiter: RequestHandler }): Router {
   const router = Router()
@@ -87,6 +89,18 @@ export function createGuestRouter(ctx: AppContext, deps: { guestLimiter: Request
     const spot = await prisma.spot.findUnique({ where: { publicToken: token }, include: { hotel: true, zone: true } })
     if (!spot) throw notFound('This review link is inactive.', 'SPOT_NOT_FOUND')
     if (!spot.active) throw new AppError(409, 'SPOT_CLOSED', 'This feedback link is closed.')
+    const subscription = await prisma.subscription.findUnique({ where: { hotelId: spot.hotelId } })
+    // Admin suspension stops guest submissions. Expired (read-only) hotels still accept guest feedback.
+    if (subscription?.suspendedAt) throw new AppError(409, 'WORKSPACE_SUSPENDED', 'This feedback link is temporarily closed.')
+    const nowMs = Date.now()
+    const hourAgo = new Date(nowMs - 3_600_000)
+    const ipHash = hashDevice(`ip:${req.ip || 'unknown'}`)
+    const [spotRecent, ipRecent] = await Promise.all([
+      prisma.review.count({ where: { hotelId: spot.hotelId, spotId: spot.id, createdAt: { gte: hourAgo } } }),
+      prisma.review.count({ where: { hotelId: spot.hotelId, ipHash, createdAt: { gte: hourAgo } } }),
+    ])
+    if (spotRecent >= spot.hourlyLimit) throw new AppError(429, 'SPOT_RATE_LIMIT', 'This feedback link has reached its limit for now. Try again later.')
+    if (ipRecent >= IP_HOURLY_LIMIT) throw new AppError(429, 'IP_RATE_LIMIT', 'Too many submissions from this network. Try again later.')
 
     const deviceRaw = req.header('x-device-id')?.trim() || body.deviceId || req.ip || 'anonymous'
     const deviceHash = hashDevice(deviceRaw)
@@ -131,6 +145,8 @@ export function createGuestRouter(ctx: AppContext, deps: { guestLimiter: Request
     const low = body.rating <= 3
     const anonymous = body.anonymous !== false
     const guestName = anonymous ? 'Anonymous' : (body.name?.trim() || null)
+    // While read-only, the review is stored but kept locked from the hotel (no alerts or rating in audit).
+    const locked = isReadOnly(subscription, now.getTime())
     const review = await prisma.$transaction(async tx => {
       let created: Awaited<ReturnType<typeof tx.review.create>> | null = null
       for (let attempt = 0; attempt < 6 && !created; attempt++) {
@@ -140,7 +156,7 @@ export function createGuestRouter(ctx: AppContext, deps: { guestLimiter: Request
             data: {
               hotelId: spot.hotelId, spotId: spot.id, zoneId: spot.zoneId, reference, guestName,
               contact: body.contact?.trim() || null, rating: body.rating, comment: body.comment?.trim() || null,
-              status: 'NEW', deviceHash, createdAt: now,
+              status: 'NEW', deviceHash, ipHash, createdAt: now,
               answers: { create: answers.map((answer, index) => ({ prompt: answer.prompt, value: answer.value, position: index })) },
             },
             include: { answers: true, notes: { include: { author: { select: { name: true } } } }, spot: { select: { name: true } } },
@@ -152,6 +168,11 @@ export function createGuestRouter(ctx: AppContext, deps: { guestLimiter: Request
         }
       }
       if (!created) throw new Error('Could not allocate a unique reference code.')
+      if (locked) {
+        // Never expose rating, text or reference to the hotel while locked.
+        await tx.auditLog.create({ data: { hotelId: spot.hotelId, action: 'Review received', target: spot.name, details: 'New review waiting. Locked until the workspace is renewed.' } })
+        return created
+      }
       await tx.auditLog.create({ data: { hotelId: spot.hotelId, action: 'Review received', target: spot.name, details: `${body.rating} out of 5 stars. Reference ${created.reference}.` } })
       // Notify staff that feedback was received.
       const reviewers = await tx.user.findMany({

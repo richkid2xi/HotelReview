@@ -1,4 +1,4 @@
-export type AuthUser = { id: string; email: string; mfa: boolean }
+export type AuthUser = { id: string; email: string; mfa: boolean; iat?: number }
 export type SignInResult = { authUserId: string; token: string; mfa: boolean }
 
 export type AuthAdapter = {
@@ -10,6 +10,7 @@ export type AuthAdapter = {
   setPassword(authUserId: string, password: string): Promise<void>
   updateEmail(authUserId: string, email: string): Promise<void>
   requestPasswordReset(email: string): Promise<{ link?: string; temporaryPassword?: string } | null>
+  resendVerification(email: string): Promise<{ sent: boolean }>
   ban(authUserId: string): Promise<void>
   unban(authUserId: string): Promise<void>
 }
