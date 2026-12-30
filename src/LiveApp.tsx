@@ -30,6 +30,7 @@ import { card, control } from '@/ui/tokens'
 import { Icon } from '@/ui/Icon'
 import type { IconName } from '@/ui/Icon'
 import { SidebarItem } from '@/ui/SidebarItem'
+import { WorkspaceSkeleton } from '@/ui/Skeleton'
 import { Tooltip } from '@/ui/Tooltip'
 import { phoneQuery, usePhone, useViewportChrome } from '@/ui/mobile'
 import { getFriendlyErrorMessage } from '@/lib/errors'
@@ -82,6 +83,7 @@ export default function LiveApp() {
     setData(workspace); setMember(workspace.member); setNeedsChange(false); setBootError('')
     void activeToken
   }, [])
+  const reload = useCallback(() => load(token), [token, load])
   useEffect(() => {
     if (!token) { setLoading(false); return }
     const controller = new AbortController()
@@ -105,7 +107,7 @@ export default function LiveApp() {
   if (loading && !data) return <AccessShell light={light} toggleTheme={toggleTheme} logo={<Logo />}><h1 className="mb-2 text-2xl font-semibold">Opening your workspace</h1><p role="status" className="text-muted">Connecting to the workspace service.</p></AccessShell>
   if (bootError && !data) return <AccessShell light={light} toggleTheme={toggleTheme} logo={<Logo />}><h1 className="mb-2 text-2xl font-semibold">Workspace unavailable</h1><p role="alert" className="text-muted">{bootError}</p><div className="mt-4 flex gap-2"><Button primary onClick={() => setAttempt(n => n + 1)}>Try again</Button><Button onClick={() => void signOut()}>Sign out</Button></div></AccessShell>
   if (!member || !data) return <AccessShell light={light} toggleTheme={toggleTheme} logo={<Logo />}><h1 className="mb-2 text-2xl font-semibold">Session ended</h1><p className="text-muted">Sign in again to open the workspace.</p><div className="mt-4"><Button primary onClick={() => { setTokenState(''); setToken('') }}>Go to sign in</Button></div></AccessShell>
-  return <LiveWorkspace key={member.id} data={data} setData={updater => setData(prev => (prev ? updater(prev) : prev))} member={member} setMember={setMember} light={light} toggleTheme={toggleTheme} reload={() => load(token)} signOut={signOut} />
+  return <LiveWorkspace key={member.id} data={data} setData={updater => setData(prev => (prev ? updater(prev) : prev))} member={member} setMember={setMember} light={light} toggleTheme={toggleTheme} reload={reload} signOut={signOut} />
 }
 
 function LiveWorkspace({ data, setData, member, setMember, light, toggleTheme, reload, signOut }: {
@@ -127,6 +129,8 @@ function LiveWorkspace({ data, setData, member, setMember, light, toggleTheme, r
   const [toast, setToast] = useState('')
   const [guestView, setGuestView] = useState<{ token: string; hotel: string; logo: string; spotName: string; zone: string; questions: any[]; closed: boolean } | null>(null)
   const [guestError, setGuestError] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
+  const refreshBusy = useRef(false)
   const workspace = useRef<HTMLElement>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const globalSearch = useRef<HTMLInputElement>(null)
@@ -152,6 +156,28 @@ function LiveWorkspace({ data, setData, member, setMember, light, toggleTheme, r
   const notify = (text: string) => {
     setToast(text); if (toastTimer.current) clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(''), 4200)
+  }
+  // Quiet background refresh: updates the data without touching the page or the open form.
+  useEffect(() => {
+    const refreshSilently = () => {
+      if (refreshBusy.current || document.visibilityState === 'hidden') return
+      refreshBusy.current = true
+      reload().catch(() => { /* Keep the current data when a background refresh fails. */ }).finally(() => { refreshBusy.current = false })
+    }
+    const timer = setInterval(refreshSilently, 60_000)
+    const onVisible = () => { if (document.visibilityState === 'visible') refreshSilently() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
+  }, [reload])
+  const refreshNow = async () => {
+    if (refreshBusy.current) return
+    refreshBusy.current = true
+    setRefreshing(true)
+    try {
+      await Promise.all([reload(), new Promise(resolve => setTimeout(resolve, 300))])
+      notify('Dashboard refreshed')
+    } catch (error) { notify(errText(error)) }
+    finally { setRefreshing(false); refreshBusy.current = false }
   }
   useEffect(() => {
     const changed = () => { setRoute(getRoute()); setDrawer(false); setMenu(undefined) }
@@ -444,6 +470,7 @@ function LiveWorkspace({ data, setData, member, setMember, light, toggleTheme, r
       <header className="relative z-20 flex h-14 min-h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-page px-5 sm:px-7 phone:h-auto phone:pt-[var(--safe-top)] phone:pr-[calc(16px+var(--safe-right))]! phone:pl-[calc(16px+var(--safe-left))]!">
         <div className="flex min-w-0 items-center gap-2">{phone && <button ref={mobileMenu} type="button" onClick={() => { setMenu(undefined); setDrawer(true) }} aria-label="Open navigation" aria-haspopup="dialog" aria-expanded={drawer} aria-controls="app-sidebar" className={`${control} -ml-2 w-10 shrink-0 text-muted`}><Icon name="menu" size={19} /></button>}<h1 className="truncate text-[17px] font-semibold tracking-tight phone:text-lg">{pageTitle}</h1></div>
         <div ref={headerControls} className="relative flex shrink-0 items-center gap-1.5">
+          <button type="button" aria-label="Refresh dashboard" title="Refresh dashboard" aria-busy={refreshing} disabled={refreshing} onClick={() => void refreshNow()} className={`${control} size-9 text-muted disabled:opacity-60`}><span className={refreshing ? 'block animate-spin' : 'block'}><Icon name="refresh" size={17} /></span></button>
           <button type="button" aria-label={light ? 'Switch to dark mode' : 'Switch to light mode'} title={light ? 'Switch to dark mode' : 'Switch to light mode'} aria-pressed={light} onClick={toggleTheme} className={`${control} size-9 text-muted phone:hidden`}><Icon name={light ? 'moon' : 'sun'} size={17} /></button>
           <button ref={notificationButton} type="button" aria-label={unread ? `Notifications, ${unreadCount} unread` : 'Notifications'} aria-expanded={menu === 'notifications'} onClick={() => setMenu(menu === 'notifications' ? undefined : 'notifications')} className={`${control} relative size-9 text-muted ${menu === 'notifications' ? 'bg-hover' : ''}`}><Icon name="bell" size={17} />{unread && <span className="absolute top-2 right-2 size-1.5 rounded-full bg-urgent ring-2 ring-page" />}</button>
           <button ref={accountButton} type="button" aria-label={`Account: ${member.name}`} aria-expanded={menu === 'account'} onClick={() => setMenu(menu === 'account' ? undefined : 'account')} className={`${control} size-9`}><Avatar name={member.name} /></button>
@@ -464,6 +491,7 @@ function LiveWorkspace({ data, setData, member, setMember, light, toggleTheme, r
       <main ref={workspace} data-workspace className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7 sm:py-6 phone:pt-3! phone:pr-[calc(16px+var(--safe-right))]! phone:pb-[calc(16px+var(--safe-bottom))] phone:pl-[calc(16px+var(--safe-left))]!">
         <div className="mx-auto max-w-[1400px]">
           {(billingView.stage === 'Trial' || billingView.stage === 'Past due' || readOnly) && <div role="status" className={`mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2 ${readOnly ? 'border-urgent/40 bg-urgent/10' : 'border-line bg-accent-soft'}`}><p><strong>{readOnly ? 'Workspace is read-only' : billingView.stage === 'Trial' ? `${billingState.plan} trial · ${billingView.trialDays} ${billingView.trialDays === 1 ? 'day' : 'days'} left` : `Payment past due · ${billingView.graceDays} ${billingView.graceDays === 1 ? 'day' : 'days'} before read-only`}</strong><span className="ml-2 text-muted">{readOnly ? 'Guests can still submit. Staff edits are off.' : billingView.stage === 'Past due' ? 'Pay to keep full access open.' : ''}</span></p>{allows(member, 'billing') && <Button onClick={billingSettings}>Plan & billing</Button>}</div>}
+          {refreshing ? <WorkspaceSkeleton /> : <>
           {page !== 'analytics' && page !== 'dashboard' && <p className="mb-4 text-muted">{pageDescriptions[page]}</p>}
           {page === 'dashboard' && <Dashboard hotel={hotel} reviews={reviews} openReviews={openReviews} zones={zones} allowedZones={allowedZones} spots={spots} setupAction={!readOnly ? (spots.some(c => allowedZones.includes(c.zone)) ? (canOpen(member, 'questions') ? () => navigate('questions') : undefined) : (canOpen(member, 'qr-codes') ? () => navigate('qr-codes') : undefined)) : undefined} hasSpots={spots.some(c => allowedZones.includes(c.zone))} />}
           {page === 'reviews' && <Reviews key={reviewKey} reviews={reviews} initial={reviewFilter} members={members} zones={zones} spots={spots} allowedZones={allowedZones} prompt={setAction} act={{ read: review => reviewAction('read', review), resolve: (review, note) => reviewAction('resolve', review, note), reopen: review => reviewAction('reopen', review), note: (review, text) => reviewAction('note', review, text) }} />}
@@ -473,6 +501,7 @@ function LiveWorkspace({ data, setData, member, setMember, light, toggleTheme, r
           {page === 'team' && <Team members={members} actor={member} zones={zones} saveMember={saveTeamMember} prompt={setAction} notify={notify} readOnly={readOnly} />}
           {page === 'settings' && <Settings key={settingsTab} initial={route === 'billing' ? 'Plan & billing' : settingsTab} owner={member.role === 'Owner'} entries={audit} signOut={doSignOut} readOnly={readOnly} member={member} acceptPolicy={() => updateSettings({ ...preferences, name: member.name, email: member.email }, 'Terms & privacy')} changePassword={() => undefined} changePasswordSubmit={changePasswordSubmit} billing={allows(member, 'billing') ? { state: billingState, now: clock, demo: false, save: (value) => payWithPaystack(value), count: reviews.filter(r => r.day < 30).length, spots: data.limits.spotCount, prompt: setAction } : undefined} preferences={{ ...preferences, name: member.name, email: member.email }} save={(value, area) => updateSettings({ ...value, name: member.name, email: member.email }, area)} notify={notify} />}
           {page === 'help' && <Help />}
+          </>}
         </div>
       </main>
     </div>

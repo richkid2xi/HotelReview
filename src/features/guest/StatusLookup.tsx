@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
-import type { PublicReview } from '@/data/mock/services'
 import { reviewStatuses } from '../../../shared/models'
+import type { ReviewStatus } from '../../../shared/models'
+
+export type PublicReview = { ref: string; status: ReviewStatus; createdAt?: number; readAt?: number; resolvedAt?: number; resolutionNote?: string }
 import { Icon } from '@/ui/Icon'
 
 const when = (at?: number) => at ? new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(at) : undefined

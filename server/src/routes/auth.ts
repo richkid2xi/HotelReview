@@ -1,12 +1,13 @@
 import { Router } from 'express'
 import type { RequestHandler } from 'express'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { AppContext } from '../lib/access.js'
-import { assertWritable, cleanText, requirePrisma, writeAudit } from '../lib/access.js'
+import { requirePrisma, writeAudit } from '../lib/access.js'
 import { addDays, planLimits, priceMinor, CURRENCY } from '../lib/billing.js'
 import { badRequest, conflict, forbidden, unauthorized } from '../lib/errors.js'
 import { enqueueJob } from '../lib/jobs.js'
-import { defaultHotelQuestions, zoneSpotNames, builtinTemplates } from '../lib/templates.js'
+import { defaultHotelQuestions, zoneSpotNames } from '../lib/templates.js'
 import { passwordResetEmail } from '../lib/email-templates.js'
 import { memberOut, randomToken } from './helpers.js'
 import type { AuthMember } from '../middleware/auth.js'
@@ -49,20 +50,24 @@ export function createAuthRouter(ctx: AppContext, deps: { requireAuth: RequestHa
     const body = signInSchema.parse(req.body)
     const result = await ctx.adapters.auth.signIn({ email: body.email, password: body.password })
     if (!result) throw unauthorized('Email or password is incorrect.', 'INVALID_CREDENTIALS')
-    const admin = await prisma.platformAdmin.findUnique({ where: { authUserId: result.authUserId } })
+    const [admin, user] = await Promise.all([
+      prisma.platformAdmin.findUnique({ where: { authUserId: result.authUserId } }),
+      prisma.user.findFirst({
+        where: { authUserId: result.authUserId },
+        include: { zones: { select: { zoneId: true } } },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ])
     if (admin && admin.active) {
       res.json({ token: result.token, kind: 'admin', admin: { id: admin.id, email: admin.email, name: admin.name, role: admin.role }, mfa: result.mfa })
       return
     }
-    const user = await prisma.user.findFirst({
-      where: { authUserId: result.authUserId },
-      include: { zones: { select: { zoneId: true } } },
-      orderBy: { createdAt: 'asc' },
-    })
     if (!user) throw forbidden('No workspace was found for this account. Start a free trial.', 'NO_MEMBERSHIP')
     if (user.status === 'DEACTIVATED' || user.status === 'ARCHIVED') throw forbidden('This account is inactive. Contact your workspace owner.', 'ACCOUNT_INACTIVE')
     if (user.status === 'INVITED' && !user.firstLogin) throw forbidden('This invitation is not active.', 'ACCOUNT_INACTIVE')
-    await prisma.auditLog.create({ data: { hotelId: user.hotelId, actorId: user.id, action: 'Sign-in', target: 'Revanta workspace', details: 'Member signed in.' } })
+    // Do not block the response on the audit write.
+    void prisma.auditLog.create({ data: { hotelId: user.hotelId, actorId: user.id, action: 'Sign-in', target: 'Revanta workspace', details: 'Member signed in.' } })
+      .catch(error => ctx.logger.warn('Sign-in audit write failed.', { message: error instanceof Error ? error.message : 'unknown' }))
     res.json({ token: result.token, kind: 'member', member: memberOut(user), requiresPasswordChange: user.firstLogin })
   })
 
@@ -111,14 +116,12 @@ export function createAuthRouter(ctx: AppContext, deps: { requireAuth: RequestHa
       const subscription = await tx.subscription.create({
         data: { hotelId: hotel.id, plan: planDb, cycle: cycleDb, status: 'TRIAL', trialEndsAt: addDays(now, 30) },
       })
-      const zones = new Map<string, string>()
-      for (const [index, name] of zoneNames.entries()) {
-        const zone = await tx.zone.create({ data: { hotelId: hotel.id, name, position: index } })
-        zones.set(name, zone.id)
-      }
-      for (const item of spotsToCreate) {
-        await tx.spot.create({ data: { hotelId: hotel.id, zoneId: zones.get(item.zoneName)!, name: item.name, publicToken: randomToken(18), active: true } })
-      }
+      const zoneRows = zoneNames.map((name, index) => ({ id: randomUUID(), hotelId: hotel.id, name, position: index }))
+      await tx.zone.createMany({ data: zoneRows })
+      const zones = new Map(zoneRows.map(zone => [zone.name, zone.id]))
+      await tx.spot.createMany({
+        data: spotsToCreate.map(item => ({ id: randomUUID(), hotelId: hotel.id, zoneId: zones.get(item.zoneName)!, name: item.name, publicToken: randomToken(18), active: true })),
+      })
       const form = await tx.form.create({
         data: { hotelId: hotel.id, scope: 'HOTEL', scopeKey: 'hotel', draftQuestions: hotelQuestions as unknown as object, updatedBy: owner.id },
       })
@@ -188,7 +191,3 @@ export function createAuthRouter(ctx: AppContext, deps: { requireAuth: RequestHa
 
   return router
 }
-
-export const authLimiter = { key: 'auth' }
-export const templates = builtinTemplates
-export const writable = { assertWritable, cleanText, conflict }

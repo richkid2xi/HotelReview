@@ -4,7 +4,7 @@ import { requirePrisma } from '../lib/access.js'
 import { billingInfo } from '../lib/billing.js'
 import { can } from '../middleware/permissions.js'
 import { builtinTemplates } from '../lib/templates.js'
-import { auditOut, memberOut, parseQuestions, randomToken, reviewOut, zoneIdsFor, zoneOut } from './helpers.js'
+import { auditOut, memberOut, parseQuestions, randomToken, reviewOut, zoneOut } from './helpers.js'
 import type { AuthMember } from '../middleware/auth.js'
 import type { Forms, Template } from '../shared-frontend.js'
 
@@ -15,17 +15,20 @@ export function createWorkspaceRouter(ctx: AppContext): Router {
     const prisma = requirePrisma(ctx)
     const member = req.member as AuthMember
     const now = Date.now()
-    const zoneIds = await zoneIdsFor(prisma, member)
+    const isOwner = member.role === 'OWNER'
     const canTeam = can(member.role, 'team')
     const canQuestions = can(member.role, 'questions')
     const canBilling = can(member.role, 'billing')
     const canAudit = can(member.role, 'audit')
+    // Keep the scoped filters inline so every read runs in one parallel round trip.
+    const zoneScope = isOwner ? {} : { id: { in: member.zoneIds } }
+    const zoneIdScope = isOwner ? {} : { zoneId: { in: member.zoneIds } }
 
-    const [hotel, user, zones, spots, formsRows, customTemplates, membersRows, notifications, reviews, subscription, audits, users] = await Promise.all([
+    const [hotel, user, zones, spots, formsRows, customTemplates, membersRows, notifications, reviews, subscription, audits, scanRows, invoices] = await Promise.all([
       prisma.hotel.findUniqueOrThrow({ where: { id: member.hotelId } }),
       prisma.user.findUniqueOrThrow({ where: { id: member.id }, include: { zones: { select: { zoneId: true } } } }),
-      prisma.zone.findMany({ where: { hotelId: member.hotelId, ...(member.role === 'OWNER' ? {} : { id: { in: member.zoneIds } }) }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }] }),
-      prisma.spot.findMany({ where: { hotelId: member.hotelId, zoneId: { in: zoneIds } }, orderBy: [{ createdAt: 'asc' }, { name: 'asc' }] }),
+      prisma.zone.findMany({ where: { hotelId: member.hotelId, ...zoneScope }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }] }),
+      prisma.spot.findMany({ where: { hotelId: member.hotelId, ...zoneIdScope }, orderBy: [{ createdAt: 'asc' }, { name: 'asc' }] }),
       canQuestions
         ? prisma.form.findMany({
             where: { hotelId: member.hotelId },
@@ -37,7 +40,7 @@ export function createWorkspaceRouter(ctx: AppContext): Router {
       prisma.user.findMany({ where: { hotelId: member.hotelId }, include: { zones: { select: { zoneId: true } } }, orderBy: { createdAt: 'asc' } }),
       prisma.notification.findMany({ where: { hotelId: member.hotelId, userId: member.id }, orderBy: { createdAt: 'desc' }, take: 50 }),
       prisma.review.findMany({
-        where: { hotelId: member.hotelId, ...(member.role === 'OWNER' ? {} : { zoneId: { in: member.zoneIds } }) },
+        where: { hotelId: member.hotelId, ...zoneIdScope },
         include: { answers: true, notes: { include: { author: { select: { name: true } } } } },
         orderBy: { createdAt: 'desc' }, take: 500,
       }),
@@ -45,27 +48,26 @@ export function createWorkspaceRouter(ctx: AppContext): Router {
       canAudit
         ? prisma.auditLog.findMany({ where: { hotelId: member.hotelId }, include: { actor: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 200 })
         : Promise.resolve([]),
-      prisma.user.findMany({ where: { hotelId: member.hotelId }, select: { id: true, name: true } }),
-    ])
-
-    for (const spot of spots) {
-      if (/^[0-9a-f]{8}-/i.test(spot.publicToken)) {
-        let token = randomToken(18)
-        while (await prisma.spot.findUnique({ where: { publicToken: token } })) token = randomToken(18)
-        await prisma.spot.update({ where: { id: spot.id }, data: { publicToken: token } })
-        spot.publicToken = token
-      }
-    }
-    const spotIds = spots.map(spot => spot.id)
-    const names = new Map(users.map(item => [item.id, item.name]))
-    const [scanRows, invoices] = await Promise.all([
-      spots.length
-        ? prisma.spotScan.findMany({ where: { hotelId: member.hotelId, spotId: { in: spotIds }, createdAt: { gte: new Date(now - 60 * 86_400_000) } }, select: { spotId: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 5000 })
-        : Promise.resolve([]),
+      prisma.spotScan.findMany({
+        where: { hotelId: member.hotelId, createdAt: { gte: new Date(now - 60 * 86_400_000) }, ...(isOwner ? {} : { spot: { zoneId: { in: member.zoneIds } } }) },
+        select: { spotId: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 5000,
+      }),
       canBilling ? prisma.invoice.findMany({ where: { hotelId: member.hotelId }, orderBy: { createdAt: 'desc' }, take: 50 }) : Promise.resolve([]),
     ])
+
+    // Replace legacy id-style tokens once, without blocking the response.
+    await Promise.all(spots.filter(spot => /^[0-9a-f]{8,}-/i.test(spot.publicToken)).map(async spot => {
+      let token = randomToken(18)
+      while (await prisma.spot.findUnique({ where: { publicToken: token }, select: { id: true } })) token = randomToken(18)
+      await prisma.spot.update({ where: { id: spot.id }, data: { publicToken: token } })
+      spot.publicToken = token
+    }))
+
+    const spotIds = spots.map(spot => spot.id)
+    const names = new Map(membersRows.map(item => [item.id, item.name]))
     const scansBySpot = new Map<string, number[]>()
     for (const scan of scanRows) {
+      if (!spotIds.includes(scan.spotId)) continue
       const list = scansBySpot.get(scan.spotId) ?? []
       list.push(scan.createdAt.getTime())
       scansBySpot.set(scan.spotId, list)
@@ -74,7 +76,7 @@ export function createWorkspaceRouter(ctx: AppContext): Router {
     const forms: Record<string, unknown> = {}
     if (canQuestions) {
       const accessibleForms = formsRows.filter(row =>
-        member.role === 'OWNER' || row.scope === 'HOTEL' || (row.zoneId ? zoneIds.includes(row.zoneId) : row.spotId ? spotIds.includes(row.spotId) : false),
+        isOwner || row.scope === 'HOTEL' || (row.zoneId ? zones.some(zone => zone.id === row.zoneId) : row.spotId ? spotIds.includes(row.spotId) : false),
       )
       for (const row of accessibleForms) {
         const latest = row.versions[0]
@@ -124,11 +126,11 @@ export function createWorkspaceRouter(ctx: AppContext): Router {
       reviews: reviews.map(review => reviewOut(review, now)),
       billing,
       billingView: billingState ? { stage: billingState.stage, locked: billingState.locked, readOnly: billingState.locked } : null,
-      invoices: invoices.map(invoice => ({
+      invoices: canBilling ? invoices.map(invoice => ({
         id: invoice.id, number: invoice.number, amountMinor: invoice.amountMinor, amount: invoice.amountMinor / 100, currency: invoice.currency,
         status: invoice.status, method: invoice.method, reference: invoice.reference ?? invoice.paystackReference ?? undefined,
         date: invoice.paidAt ? invoice.paidAt.getTime() : invoice.createdAt.getTime(), periodStart: invoice.periodStart?.getTime(), periodEnd: invoice.periodEnd?.getTime(),
-      })),
+      })) : [],
       audit: audits.map(row => auditOut(row)),
       setup: [] as string[],
       limits: { spotLimit: subscription ? (billingState?.activeTrial ? 50 : subscription.plan === 'PRO' ? 150 : subscription.plan === 'STARTER' ? 15 : 50) : 50, spotCount },

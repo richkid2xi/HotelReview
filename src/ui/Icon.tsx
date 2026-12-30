@@ -36,6 +36,7 @@ const paths = {
   inbox: 'M4 5h16l2 8v6H2v-6zM2 13h6l2 3h4l2-3h6',
   history: 'M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 8v4l3 2',
   shield: 'M12 3 4 6v6c0 4.5 3.4 7.8 8 9 4.6-1.2 8-4.5 8-9V6zM9 12l2 2 4-4',
+  refresh: 'M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6',
 } as const
 export type IconName = keyof typeof paths
 export function Icon({ name, size = 16, filled = false }: { name: IconName; size?: number; filled?: boolean }) {

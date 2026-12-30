@@ -49,23 +49,32 @@ function collectRoutes(stack: any[], prefix = ''): { method: string; path: strin
   return out
 }
 
-function buildSwaggerSpec(app: any): any {
+export function buildSwaggerSpec(app: any, serverUrl: string): any {
   const stack = app._router ? app._router.stack : (app.router ? app.router.stack : [])
   const routes = collectRoutes(stack, '')
   const paths: Record<string, any> = {}
+  const publicPath = (path: string) => path === '/' || path === '/api' || path === '/health' || path === '/api/health' || path === '/api/billing/fake-checkout' || path.startsWith('/api/auth/') || path.startsWith('/api/guest/') || path.startsWith('/api/status/') || path.startsWith('/api/webhooks/') || path.startsWith('/api/internal/')
   for (const r of routes) {
     // Convert Express :param to OpenAPI {param}
     const openPath = r.path.replace(/:([A-Za-z_][\w]*)/g, '{$1}')
     if (!paths[openPath]) paths[openPath] = {}
-    paths[openPath][r.method.toLowerCase()] = {
+    const params = [...openPath.matchAll(/\{([^}]+)\}/g)].map(match => ({ name: match[1], in: 'path', required: true, schema: { type: 'string' } }))
+    const segment = r.path.split('/').filter(Boolean)[1] ?? 'general'
+    const method = r.method.toLowerCase()
+    paths[openPath][method] = {
+      tags: [segment],
       summary: `${r.method} ${r.path}`,
-      responses: { '200': { description: 'OK' } },
+      ...(params.length ? { parameters: params } : {}),
+      ...(!publicPath(r.path) ? { security: [{ bearerAuth: [] }] } : {}),
+      ...(method !== 'get' && method !== 'delete' && !publicPath(r.path) ? { requestBody: { required: false, content: { 'application/json': { schema: { type: 'object' } } } } } : {}),
+      responses: { '200': { description: 'OK' }, ...(!publicPath(r.path) ? { '401': { description: 'Missing or invalid access token.' } } : {}) },
     }
   }
   return {
     openapi: '3.0.0',
-    info: { title: 'Revanta API', version: '0.1.0', description: 'Revanta hotel review API.' },
-    servers: [{ url: '/api' }],
+    info: { title: 'Revanta API', version: '1.0.0', description: 'Revanta hotel review API. Send the access token as a Bearer token for protected routes.' },
+    servers: [{ url: serverUrl }],
+    components: { securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } } },
     paths,
   }
 }
@@ -164,12 +173,12 @@ export function createApp(deps: AppDeps = {}): Express {
   app.use('/api', limiters.general)
   app.use('/api', createApiRouter(ctx, { requireAuth, verifyToken, limiters }))
 
-  // API docs are for local development only.
-  if (!config.isProduction) {
-    const swaggerSpec = buildSwaggerSpec(app)
-    app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec))
-    app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec))
-  }
+  // API docs and the OpenAPI JSON are available in every environment.
+  const swaggerSpec = buildSwaggerSpec(app, config.publicApiUrl)
+  const docsOptions = { customSiteTitle: 'Revanta API docs', swaggerOptions: { persistAuthorization: true } }
+  app.get('/api/docs.json', (_req, res) => { res.json(swaggerSpec) })
+  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, docsOptions))
+  app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, docsOptions))
   app.use(notFoundHandler)
   app.use(createErrorHandler(logger))
   return app

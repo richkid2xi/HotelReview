@@ -32,7 +32,6 @@
     "helmet": "^8.0.0",
     "nodemailer": "^11.4.1",
     "prisma": "^6.19.0",
-    "swagger-jsdoc": "^6.3.0",
     "swagger-ui-express": "^5.0.1",
     "zod": "^4.6.7"
   },
@@ -42,7 +41,6 @@
     "@types/node": "^22.0.0",
     "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^6.0.2",
-    "@types/swagger-jsdoc": "^6.0.4",
     "@types/swagger-ui-express": "^4.1.8",
     "embedded-postgres": "19.0.0-beta.20",
     "oxlint": "^1.99.0",

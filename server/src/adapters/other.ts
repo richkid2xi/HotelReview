@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import nodemailer from 'nodemailer'
 import type { Env } from '../config/env.js'
@@ -19,6 +19,9 @@ export function createSupabaseAuthAdapter(env: Env): AuthAdapter {
   const url = env.supabaseUrl ?? ''
   const admin = createClient(url, env.supabaseServiceRoleKey ?? '', { auth: { persistSession: false, autoRefreshToken: false } })
   const disabled = () => new AppError(503, 'AUTH_NOT_CONFIGURED', 'Supabase Auth is not configured.')
+  // Short-lived cache so one page load does not call Supabase Auth for every request.
+  const verifiedTokens = new Map<string, { user: AuthUser; expiresAt: number }>()
+  const verifyCacheMs = 60_000
   const adapter: AuthAdapter = {
     mode: 'supabase',
     async signUp({ email, name, password }) {
@@ -42,12 +45,24 @@ export function createSupabaseAuthAdapter(env: Env): AuthAdapter {
       return { authUserId: data.user.id, token: data.access_token, mfa: claims.aal === 'aal2' }
     },
     async verifyToken(token): Promise<AuthUser | null> {
+      const key = createHash('sha256').update(token).digest('hex')
+      const now = Date.now()
+      const cached = verifiedTokens.get(key)
+      if (cached && cached.expiresAt > now) return cached.user
+      if (cached) verifiedTokens.delete(key)
       const response = await fetch(`${url}/auth/v1/user`, { headers: { apikey: env.supabaseAnonKey ?? '', Authorization: `Bearer ${token}` } })
       if (!response.ok) return null
       const user = await response.json() as { id?: string; email?: string }
       if (!user.id) return null
       const claims = decodeJwtPayload(token)
-      return { id: user.id, email: user.email ?? '', mfa: claims.aal === 'aal2' }
+      const verified: AuthUser = { id: user.id, email: user.email ?? '', mfa: claims.aal === 'aal2' }
+      const expiresAt = typeof claims.exp === 'number' ? claims.exp * 1000 : now + verifyCacheMs
+      const ttl = Math.max(5_000, Math.min(verifyCacheMs, expiresAt - now))
+      if (verifiedTokens.size > 5_000) {
+        for (const [entryKey, entry] of verifiedTokens) if (entry.expiresAt <= now) verifiedTokens.delete(entryKey)
+      }
+      verifiedTokens.set(key, { user: verified, expiresAt: now + ttl })
+      return verified
     },
     async createUser({ email, name, password }) {
       const clean = email.trim().toLowerCase()
