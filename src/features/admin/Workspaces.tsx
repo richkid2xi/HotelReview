@@ -2,10 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { api } from '@/data/api'
 import type { AdminList, AdminProperty, AdminPropertyDetail, AdminProfile, AdminViewSession } from '@/data/api'
-import { card } from '@/ui/tokens'
 import { ActionDialog, Badge, Button, Checkbox, DataList, Empty, field, label, Panel, Select } from '@/ui/workspace'
 import type { DialogAction } from '@/ui/workspace'
-import { DetailRow, ErrorLine, Pagination, StageBadge, adminCan, cedis, formatDate, formatDateTime, useDebounced } from './AdminUi'
+import { DetailRow, ErrorLine, Pagination, StageBadge, adminCan, adminCard, cedis, formatDate, formatDateTime, useDebounced } from './AdminUi'
 
 type OnError = (error: unknown, setError: (message: string) => void) => void
 type SavedView = { name: string; q: string; stage: string; plan: string; archived: string }
@@ -61,7 +60,7 @@ export function WorkspacesPage({ admin, refreshKey, onError, notify, initialHote
   const canWrite = adminCan(admin, 'hotels.write')
 
   return <div className="grid gap-4">
-    <section className={`${card} px-4 py-3`}>
+    <section className={`${adminCard} px-4 py-3`}>
       <div className="flex flex-wrap items-center gap-2">
         <input type="search" aria-label="Search hotels" placeholder="Search hotel, owner, email or city…" className={`${field} w-full sm:w-72`} value={query} onChange={event => setQuery(event.target.value)} />
         <Select name="Stage" value={stage} options={[['', 'All stages'], ['Active', 'Active'], ['Trial', 'Trial'], ['Expiring', 'Expiring in 7 days'], ['Past due', 'Past due'], ['Read-only', 'Read-only'], ['Suspended', 'Suspended'], ['Archived', 'Archived']]} onChange={setStage} />
@@ -81,13 +80,13 @@ export function WorkspacesPage({ admin, refreshKey, onError, notify, initialHote
         </span>)}
       </div>}
     </section>
-    {picked.size > 0 && <section className={`${card} flex flex-wrap items-center gap-2 px-4 py-2.5 text-[13px]`}>
+    {picked.size > 0 && <section className={`${adminCard} flex flex-wrap items-center gap-2 px-4 py-2.5 text-[13px]`}>
       <strong>{picked.size} selected</strong>
       <Button icon="bell" disabled={!canWrite} onClick={() => setBulkOpen(true)}>Send reminder</Button>
       <Button onClick={() => setPicked(new Set())}>Clear</Button>
     </section>}
     {error && <ErrorLine message={error} />}
-    <section aria-label="Hotels" className={`${card} @container/list overflow-hidden`}>
+    <section aria-label="Hotels" className={`${adminCard} @container/list overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading hotels…</p> : data && <>
         <DataList columns={['Hotel', 'Owner', 'Plan', 'Stage', 'Usage', 'Ends', 'Pick']} widths="1.4fr 1.2fr .8fr 1fr 1.1fr .8fr .5fr"
           select={id => setSelected(String(id))} active={selected ?? undefined}

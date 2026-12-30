@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api } from '@/data/api'
 import type { AdminAuditRow, AdminFeedback, AdminList, AdminReminderRow } from '@/data/api'
-import { card } from '@/ui/tokens'
 import { Badge, Button, DataList, Empty, Panel, Select, field } from '@/ui/workspace'
-import { Pagination, formatDateTime, useDebounced } from './AdminUi'
+import { Pagination, adminCard, formatDateTime, useDebounced } from './AdminUi'
 
 type OnError = (error: unknown, setError: (message: string) => void) => void
 
@@ -29,7 +28,7 @@ export function RemindersPage({ refreshKey, onError }: { refreshKey: number; onE
       {loading && <span role="status" className="text-xs text-muted">Loading…</span>}
     </div>
     {error && <p role="alert" className="text-urgent">{error}</p>}
-    <section aria-label="Reminders" className={`${card} @container/list overflow-hidden`}>
+    <section aria-label="Reminders" className={`${adminCard} @container/list overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading reminders…</p> : data && <>
         <DataList columns={['Created', 'Property', 'Channel', 'Kind', 'Status', 'Recipient']} widths="1fr 1.1fr .6fr .8fr .8fr 1.3fr"
           select={id => setSelected(data.items.find(item => item.id === id))} active={selected?.id}
@@ -71,12 +70,12 @@ export function FeedbackPage({ refreshKey, onError }: { refreshKey: number; onEr
   }, [page, refreshKey, onError])
   return <div className="grid gap-4">
     {error && <p role="alert" className="text-urgent">{error}</p>}
-    <section className={`${card} px-5 py-3`}>
+    <section className={`${adminCard} px-5 py-3`}>
       <p className="text-xs font-medium text-muted">Average app rating</p>
       <p className="mt-1 text-[22px] leading-none font-semibold tabular-nums">{data && data.total ? `${data.average.toFixed(1)} / 5` : 'No ratings'}</p>
       <p className="mt-1.5 text-[11px] text-muted">{data?.total ?? 0} responses from hotel staff</p>
     </section>
-    <section aria-label="System feedback" className={`${card} @container/list overflow-hidden`}>
+    <section aria-label="System feedback" className={`${adminCard} @container/list overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading feedback…</p> : data && <>
         <DataList columns={['Rating', 'Comment', 'Property', 'Time']} widths=".5fr 2fr 1.1fr .9fr" empty="No system feedback yet."
           rows={data.items.map(item => ({
@@ -113,13 +112,13 @@ export function AuditPage({ refreshKey, onError }: { refreshKey: number; onError
   }, [search, action, page, refreshKey, onError])
   const exportCsv = () => { api.adminDownload(`/admin/audit/export?${new URLSearchParams({ ...(search ? { q: search } : {}), ...(action ? { action } : {}) }).toString()}`, 'revanta-audit-log.csv').catch((err: unknown) => onError(err, setError)) }
   return <div className="grid gap-4">
-    <section className={`${card} flex flex-wrap items-center gap-2 px-4 py-3`}>
+    <section className={`${adminCard} flex flex-wrap items-center gap-2 px-4 py-3`}>
       <input type="search" aria-label="Search audit log" placeholder="Search admin, target or details…" className={`${field} w-full sm:w-72`} value={query} onChange={event => setQuery(event.target.value)} />
       <Select name="Audit action" value={action} options={auditActions} onChange={setAction} />
       <div className="ml-auto"><Button icon="download" onClick={exportCsv}>Export CSV</Button></div>
     </section>
     {error && <p role="alert" className="text-urgent">{error}</p>}
-    <section aria-label="Admin audit log" className={`${card} @container/list overflow-hidden`}>
+    <section aria-label="Admin audit log" className={`${adminCard} @container/list overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading audit log…</p> : data && <>
         <DataList columns={['Time', 'Admin', 'Action', 'Target', 'Details']} widths="1fr 1.2fr 1.1fr 1fr 1.5fr"
           select={id => setSelected(data.items.find(item => item.id === id))} active={selected?.id}

@@ -6,9 +6,8 @@ import type {
   AdminTeam, AdminTeamMember, AdminTicket, AdminTicketEvent, AdminUserRow,
 } from '@/data/api'
 import type { AdminAnnouncement, AdminBillingInvoice, AdminReceipt, AdminTemplate } from '@/data/api'
-import { card } from '@/ui/tokens'
 import { ActionDialog, Badge, Button, Checkbox, DataList, Empty, field, label, Panel, Select } from '@/ui/workspace'
-import { DetailRow, ErrorLine, Pagination, Stat, adminCan, cedis, formatDate, formatDateTime, useDebounced } from './AdminUi'
+import { DetailRow, ErrorLine, Pagination, Stat, adminCan, adminCard, cedis, formatDate, formatDateTime, useDebounced } from './AdminUi'
 import { PaymentPanel } from './Workspaces'
 
 type OnError = (error: unknown, setError: (message: string) => void) => void
@@ -39,7 +38,7 @@ export function OverviewPage({ refreshKey, onError, onOpenHotel }: PageProps) {
       <Stat label="Reviews (30 days)" value={data.reviews30d} hint={`${data.members} members · ${data.spots} spots`} />
       <Stat label="Locked reviews waiting" value={data.lockedReviewsWaiting} hint="Hidden until the hotel renews" />
     </div>
-    <section className={`${card} overflow-hidden`}>
+    <section className={`${adminCard} overflow-hidden`}>
       <h2 className="border-b border-line px-5 py-3 text-[15px] font-semibold">Needs action</h2>
       {data.needsAction.length ? <ul className="divide-y divide-line">{data.needsAction.map(item => <li key={item.hotelId}>
         <button type="button" onClick={() => onOpenHotel?.(item.hotelId)} className="flex min-h-12 w-full flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 text-left text-[13.5px] hover:bg-hover">
@@ -76,7 +75,7 @@ export function OnboardingPage({ refreshKey, onError }: PageProps) {
       <Stat label="Logged in" value={data.summary.stages.loggedIn} />
       <Stat label="First review" value={data.summary.stages.firstReview} />
     </div>}
-    <section className={`${card} @container/list overflow-hidden`}>
+    <section className={`${adminCard} @container/list overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading onboarding…</p> : data && <DataList columns={['Hotel', 'Invited', 'Logged in', 'Zones', 'QR ready', 'First review', 'Status']} widths="1.4fr .6fr .6fr .6fr .6fr .7fr .9fr"
         select={id => setSelected(data.items.find(item => item.hotelId === id))} active={selected?.hotelId}
         empty="No hotels yet."
@@ -138,7 +137,7 @@ export function BillingPage({ admin, refreshKey, onError, notify }: PageProps) {
   }
   const exportCsv = () => { api.adminDownload(`/admin/billing/export?${new URLSearchParams({ ...(search ? { q: search } : {}), ...(status ? { status } : {}) }).toString()}`, 'revanta-payments.csv').catch((err: unknown) => onError(err, setError)) }
   return <div className="grid gap-4">
-    <section className={`${card} flex flex-wrap items-center gap-2 px-4 py-3`}>
+    <section className={`${adminCard} flex flex-wrap items-center gap-2 px-4 py-3`}>
       <input type="search" aria-label="Search payments" placeholder="Search invoice, reference or hotel…" className={`${field} w-full sm:w-72`} value={query} onChange={event => setQuery(event.target.value)} />
       <Select name="Status" value={status} options={[['', 'All statuses'], ['paid', 'Paid'], ['pending', 'Pending'], ['failed', 'Failed']]} onChange={setStatus} />
       <span className="text-[13px] text-muted">Paid total: <strong className="text-fg">{cedis(data?.paidTotalMinor)}</strong></span>
@@ -147,12 +146,12 @@ export function BillingPage({ admin, refreshKey, onError, notify }: PageProps) {
         <Button icon="download" onClick={exportCsv}>Export CSV</Button>
       </div>
     </section>
-    {adminCan(admin, 'billing.write') && hotels.length > 0 && <section className={`${card} flex flex-wrap items-center gap-2 px-4 py-2.5 text-[13px]`}>
+    {adminCan(admin, 'billing.write') && hotels.length > 0 && <section className={`${adminCard} flex flex-wrap items-center gap-2 px-4 py-2.5 text-[13px]`}>
       <span className="text-muted">Record a manual payment for:</span>
       <Select name="Hotel for payment" value={payHotel?.id ?? ''} options={hotels.map(hotel => [hotel.id, hotel.name] as [string, string])} onChange={value => { const found = hotels.find(hotel => hotel.id === value); if (found) setPayHotel(found) }} />
     </section>}
     <ErrorLine message={error} />
-    <section aria-label="Payment history" className={`${card} @container/list overflow-hidden`}>
+    <section aria-label="Payment history" className={`${adminCard} @container/list overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading payments…</p> : data && <>
         <DataList columns={['Invoice', 'Hotel', 'Method', 'Amount', 'Status', 'Reference', 'Paid']} widths="1.1fr 1.2fr .7fr .9fr .7fr 1.2fr .9fr"
           select={id => openReceipt(String(id))} empty="No payments match these filters."
@@ -214,19 +213,19 @@ export function AccessHelpPage({ refreshKey, onError, notify }: PageProps) {
     },
   }) }
   return <div className="grid gap-4">
-    <section className={`${card} flex flex-wrap items-center gap-2 px-4 py-3`}>
+    <section className={`${adminCard} flex flex-wrap items-center gap-2 px-4 py-3`}>
       <input type="search" aria-label="Find user" placeholder="Search user name, email, phone or hotel…" className={`${field} w-full sm:w-80`} value={query} onChange={event => setQuery(event.target.value)} />
       <Select name="Account status" value={status} options={[['', 'All statuses'], ['ACTIVE', 'Active'], ['INVITED', 'Invited'], ['DEACTIVATED', 'Deactivated'], ['ARCHIVED', 'Archived']]} onChange={setStatus} />
       {loading && <span role="status" className="text-xs text-muted">Loading…</span>}
     </section>
     <ErrorLine message={error} />
-    {otp && <section role="status" className={`${card} grid gap-1 border border-accent/40 px-4 py-3 text-[13px]`}>
+    {otp && <section role="status" className={`${adminCard} grid gap-1 border border-accent/40 px-4 py-3 text-[13px]`}>
       <p className="font-semibold">One-time password for {otp.email} (shown once)</p>
       <p className="font-mono text-[15px] selection:bg-accent-soft">{otp.password}</p>
       <p className="text-muted">Expires {formatDateTime(otp.expiresAt)}. The user must change it at login.</p>
       <div><Button onClick={() => setOtp(null)}>Dismiss</Button></div>
     </section>}
-    <section aria-label="Users" className={`${card} @container/list overflow-hidden`}>
+    <section aria-label="Users" className={`${adminCard} @container/list overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading users…</p> : data && <>
         <DataList columns={['User', 'Hotel', 'Role', 'Status', 'Last login', '2FA/OTP']} widths="1.4fr 1.2fr .7fr .7fr .9fr .8fr"
           select={id => setSelected(data.items.find(item => item.id === id))} active={selected?.id} empty="No users match this search."
@@ -294,13 +293,13 @@ export function SupportPage({ refreshKey, onError, notify }: PageProps) {
     catch (err) { onError(err, setError) }
   }
   return <div className="grid gap-4">
-    <section className={`${card} flex flex-wrap items-center gap-2 px-4 py-3`}>
+    <section className={`${adminCard} flex flex-wrap items-center gap-2 px-4 py-3`}>
       <input type="search" aria-label="Search tickets" placeholder="Search subject, body or hotel…" className={`${field} w-full sm:w-72`} value={query} onChange={event => setQuery(event.target.value)} />
       <Select name="Ticket status" value={status} options={[['', 'All statuses'], ['OPEN', 'Open'], ['PENDING', 'Pending'], ['RESOLVED', 'Resolved'], ['CLOSED', 'Closed']]} onChange={setStatus} />
       <div className="ml-auto"><Button primary icon="plus" onClick={() => setCreating(true)}>New ticket</Button></div>
     </section>
     <ErrorLine message={error} />
-    <section aria-label="Support tickets" className={`${card} @container/list overflow-hidden`}>
+    <section aria-label="Support tickets" className={`${adminCard} @container/list overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading tickets…</p> : data && <>
         <DataList columns={['Subject', 'Hotel', 'Priority', 'Status', 'Assignee', 'Updated']} widths="1.6fr 1fr .7fr .7fr 1.1fr .9fr"
           select={id => setSelected(data.items.find(item => item.id === id))} active={selected?.id} empty="No support tickets yet."
@@ -378,12 +377,12 @@ export function AnnouncementsPage({ refreshKey, onError, notify }: PageProps) {
     return () => { alive = false }
   }, [page, refreshKey, localKey, onError])
   return <div className="grid gap-4">
-    <section className={`${card} flex flex-wrap items-center gap-2 px-4 py-3`}>
+    <section className={`${adminCard} flex flex-wrap items-center gap-2 px-4 py-3`}>
       <p className="text-[13px] text-muted">Send in-app and email messages to all hotels or a filtered group.</p>
       <div className="ml-auto"><Button primary icon="plus" onClick={() => setCreating(true)}>New announcement</Button></div>
     </section>
     <ErrorLine message={error} />
-    <section aria-label="Announcements" className={`${card} overflow-hidden`}>
+    <section aria-label="Announcements" className={`${adminCard} overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading announcements…</p> : data && (data.items.length ? <ul className="divide-y divide-line">{data.items.map(item => <li key={item.id} className="grid gap-1 px-5 py-3 text-[13px]">
         <div className="flex flex-wrap items-center gap-2"><strong>{item.title}</strong><Badge>{item.audience}</Badge>{item.inApp && <Badge tone="good">In-app</Badge>}{item.email && <Badge tone="good">Email</Badge>}<span className="ml-auto text-xs text-muted">{formatDateTime(item.createdAt)}</span></div>
         <p className="line-clamp-2 text-muted">{item.body}</p>
@@ -460,12 +459,12 @@ export function TemplatesPage({ refreshKey, onError, notify }: PageProps) {
     run: async () => { try { await api.adminDeleteTemplate(template.id); notify('Template deleted'); setLocalKey(value => value + 1) } catch (err) { onError(err, () => undefined); throw err } },
   })
   return <div className="grid gap-4">
-    <section className={`${card} flex flex-wrap items-center gap-2 px-4 py-3`}>
+    <section className={`${adminCard} flex flex-wrap items-center gap-2 px-4 py-3`}>
       <p className="text-[13px] text-muted">These templates are the default question sets new hotels start from.</p>
       <div className="ml-auto"><Button primary icon="plus" onClick={() => setEditing({ id: 'new', name: '', questions: [], builtin: false, isDefault: false, position: 0 })}>New template</Button></div>
     </section>
     <ErrorLine message={error} />
-    <section aria-label="Default templates" className={`${card} overflow-hidden`}>
+    <section aria-label="Default templates" className={`${adminCard} overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading templates…</p> : data && (data.items.length ? <ul className="divide-y divide-line">{data.items.map(template => <li key={template.id} className="flex flex-wrap items-center gap-2 px-5 py-3 text-[13px]">
         <span className="grid min-w-0"><strong>{template.name}</strong><span className="text-xs text-muted">{template.questions.length} questions{template.builtin ? ' · built-in' : template.updatedByEmail ? ` · edited by ${template.updatedByEmail}` : ''}</span></span>
         {template.isDefault && <Badge tone="good">Default</Badge>}
@@ -570,7 +569,7 @@ export function AbusePage({ refreshKey, onError, notify }: PageProps) {
   })
   return <div className="grid gap-4">
     <ErrorLine message={error} />
-    <section aria-label="Review abuse" className={`${card} overflow-hidden`}>
+    <section aria-label="Review abuse" className={`${adminCard} overflow-hidden`}>
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
         <h2 className="text-[13.5px] font-semibold">Spam review control</h2>
         <input type="search" aria-label="Search reviews" placeholder="Reference or hotel…" className={`${field} w-48`} value={reviewQuery} onChange={event => setReviewQuery(event.target.value)} />
@@ -586,7 +585,7 @@ export function AbusePage({ refreshKey, onError, notify }: PageProps) {
           }))} />}
       </div>
     </section>
-    <section aria-label="QR abuse control" className={`${card} overflow-hidden`}>
+    <section aria-label="QR abuse control" className={`${adminCard} overflow-hidden`}>
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
         <h2 className="text-[13.5px] font-semibold">QR codes and rate limits</h2>
         <input type="search" aria-label="Search QR codes" placeholder="Hotel, spot or token…" className={`${field} w-56`} value={spotQuery} onChange={event => setSpotQuery(event.target.value)} />
@@ -659,12 +658,12 @@ export function AdminTeamPage({ admin, refreshKey, onError, notify }: PageProps)
   })
   const canManage = adminCan(admin, 'team.manage')
   return <div className="grid gap-4">
-    <section className={`${card} flex flex-wrap items-center gap-2 px-4 py-3`}>
+    <section className={`${adminCard} flex flex-wrap items-center gap-2 px-4 py-3`}>
       <p className="text-[13px] text-muted">Roles: Owner (full), Support (hotels, tickets, access help), Finance (billing, audit).</p>
       <div className="ml-auto"><Button primary icon="plus" disabled={!canManage} onClick={() => setCreating(true)}>Invite admin</Button></div>
     </section>
     <ErrorLine message={error} />
-    <section aria-label="Admin team" className={`${card} @container/list overflow-hidden`}>
+    <section aria-label="Admin team" className={`${adminCard} @container/list overflow-hidden`}>
       {!data && loading ? <p role="status" className="px-5 py-8 text-muted">Loading admin team…</p> : data && <DataList columns={['Admin', 'Role', 'Extra permissions', 'Status', 'Actions', 'Added']} widths="1.5fr .7fr 1.3fr .6fr .5fr .9fr"
         select={id => setSelected(data.items.find(item => item.id === id))} active={selected?.id} empty="No admins yet."
         rows={data.items.map(member => ({
@@ -756,7 +755,7 @@ export function HealthPage({ refreshKey, onError, notify, admin }: PageProps) {
       <Stat label="Last job run" value={data.lastJobRun ? `${data.lastJobRun.kind}` : 'Never'} hint={data.lastJobRun ? `${data.lastJobRun.status} · ${formatDateTime(data.lastJobRun.at)}` : undefined} />
       <Stat label="Last reminder scan" value={data.lastReminderScan?.status ?? 'Never'} hint={data.lastReminderScan ? formatDateTime(data.lastReminderScan.at) : undefined} />
     </div>
-    <section className={`${card} px-4 py-3 text-[13px]`}>
+    <section className={`${adminCard} px-4 py-3 text-[13px]`}>
       <h2 className="font-semibold">Adapters (keys from environment)</h2>
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-muted">{Object.entries(data.modes).map(([key, value]) => <span key={key}>{key}: <strong className="text-fg">{value}</strong></span>)}</div>
       {adminCan(admin, 'jobs') && <div className="mt-3"><Button primary icon="refresh" disabled={busy} onClick={() => void runJobs()}>{busy ? 'Running…' : 'Run due jobs now'}</Button></div>}
@@ -764,7 +763,7 @@ export function HealthPage({ refreshKey, onError, notify, admin }: PageProps) {
     <HealthList title="Failed emails" count={data.failedEmails.count} empty="No failed emails." items={data.failedEmails.items.map(item => ({ id: item.id, title: `${item.kind}${item.to ? ` → ${item.to}` : ''}`, detail: item.error ?? 'Unknown error', at: item.at }))} />
     <HealthList title="Failed webhooks" count={data.failedWebhooks.count} empty="No failed webhooks." items={data.failedWebhooks.items.map(item => ({ id: item.id, title: `${item.event}${item.reference ? ` · ${item.reference}` : ''}`, detail: `${item.signatureValid ? '' : 'Invalid signature. '}${item.error ?? ''}`.trim() || 'Webhook failed', at: item.at }))} />
     <HealthList title="API errors (5xx)" count={data.apiErrors.total} empty="No API errors." items={data.apiErrors.items.map(item => ({ id: item.id, title: `${item.method} ${item.path} · ${item.status}`, detail: `${item.code ? `${item.code}: ` : ''}${item.message}`, at: item.at }))} />
-    <section className={`${card} overflow-hidden`}>
+    <section className={`${adminCard} overflow-hidden`}>
       <h2 className="border-b border-line px-5 py-3 text-[15px] font-semibold">Recent jobs</h2>
       {data.jobs.recent.length ? <ul className="divide-y divide-line">{data.jobs.recent.map(job => <li key={job.id} className="flex flex-wrap items-center gap-2 px-5 py-2.5 text-[13px]"><Badge tone={job.status === 'DONE' ? 'good' : job.status === 'FAILED' ? 'urgent' : 'neutral'}>{job.status}</Badge><span className="font-medium">{job.kind}</span><span className="ml-auto text-xs text-muted">{formatDateTime(job.at)}</span></li>)}</ul> : <Empty icon="history">No jobs have run yet.</Empty>}
     </section>
@@ -772,7 +771,7 @@ export function HealthPage({ refreshKey, onError, notify, admin }: PageProps) {
 }
 
 function HealthList({ title, count, empty, items }: { title: string; count: number; empty: string; items: { id: string; title: string; detail: string; at: number }[] }) {
-  return <section className={`${card} overflow-hidden`}>
+  return <section className={`${adminCard} overflow-hidden`}>
     <h2 className="flex items-center gap-2 border-b border-line px-5 py-3 text-[15px] font-semibold">{title}{count > 0 && <Badge tone="urgent">{count}</Badge>}</h2>
     {items.length ? <ul className="divide-y divide-line">{items.map(item => <li key={item.id} className="grid gap-0.5 px-5 py-2.5 text-[13px]"><div className="flex flex-wrap items-center gap-2"><span className="font-medium wrap-anywhere">{item.title}</span><span className="ml-auto text-xs text-muted">{formatDateTime(item.at)}</span></div><p className="wrap-anywhere text-muted">{item.detail}</p></li>)}</ul> : <Empty icon="check">{empty}</Empty>}
   </section>

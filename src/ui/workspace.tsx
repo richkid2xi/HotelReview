@@ -13,7 +13,7 @@ export const section = `${card} p-5`
 export const toolbar = 'mb-4 flex flex-wrap items-center gap-2.5 phone:mb-3!'
 
 export function Button({ children, icon, primary, onClick, disabled, type = 'button', title, form }: { children?: ReactNode; icon?: IconName; primary?: boolean; onClick?: () => void; disabled?: boolean; type?: 'button' | 'submit'; title?: string; form?: string }) {
-  return <button type={type} form={form} aria-label={title} title={title} disabled={disabled} onClick={onClick} className={`inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[13.5px] font-medium disabled:cursor-not-allowed disabled:opacity-55 phone:min-h-11 phone:min-w-11 phone:text-sm ${primary ? 'bg-accent font-semibold text-accent-ink hover:brightness-95' : 'border border-line bg-card text-fg hover:bg-hover'}`}>{icon && <Icon name={icon} size={15} />}{children}</button>
+  return <button type={type} form={form} aria-label={title} title={title} disabled={disabled} onClick={onClick} className={`inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center gap-2 rounded-lg px-3 text-[13.5px] font-medium disabled:cursor-not-allowed disabled:opacity-55 phone:min-h-11 phone:min-w-11 phone:text-sm ${primary ? 'bg-accent font-semibold text-accent-ink shadow-sm hover:brightness-95 hover:shadow-md' : 'border border-line bg-card text-fg shadow-sm hover:bg-hover'}`}>{icon && <Icon name={icon} size={15} />}{children}</button>
 }
 export const zoneOptions = ['All zones', ...zones]
 export function Segments({ items, active, onChange, name, counts }: { items: string[]; active: string; onChange: (value: string) => void; name: string; counts?: Record<string, number> }) {
@@ -40,13 +40,13 @@ export function DataList({ columns, widths, rows, select, active, empty = 'No re
   return rows.length ? <>
     <div className="hidden @min-[640px]/list:block phone:hidden!" role="table" aria-label={columns[0] === 'Guest' ? 'Reviews' : undefined}>
       <div role="row" className="grid items-center gap-3 border-b border-line px-5 py-2.5 text-xs font-medium text-muted" style={{ gridTemplateColumns: widths }}>{columns.map(name => <span key={name} role="columnheader" className="min-w-0">{name}</span>)}</div>
-      {rows.map(row => <div role="row" key={row.id} style={{ gridTemplateColumns: widths }} onClick={select ? () => select(row.id) : undefined} className={`grid min-h-[52px] items-center gap-3 border-b border-line/80 px-5 py-1.5 text-[13.5px] transition-colors duration-200 last:border-b-0 motion-safe:animate-[workspace-enter_220ms_ease-out] ${active === row.id ? 'bg-hover' : ''} ${select ? 'cursor-pointer hover:bg-hover focus-within:bg-hover' : ''}`}>
+      {rows.map(row => <div role="row" key={row.id} style={{ gridTemplateColumns: widths }} onClick={select ? () => select(row.id) : undefined} className={`grid min-h-[52px] items-center gap-3 border-b border-line/80 px-5 py-1.5 text-[13.5px] transition-colors duration-200 last:border-b-0 motion-safe:animate-[workspace-enter_220ms_ease-out] ${active === row.id ? 'bg-accent-soft/50 ring-1 ring-inset ring-accent/25' : 'hover:bg-hover/70'} ${select ? 'cursor-pointer hover:bg-hover focus-within:bg-hover' : ''}`}>
         {row.cells.map((cell, i) => <div role="cell" key={i} className="min-w-0 break-words">{i === 0 && select ? <button type="button" onClick={e => { e.stopPropagation(); select(row.id) }} aria-pressed={active === row.id} className="min-h-9 max-w-full text-left font-medium hover:underline">{cell}</button> : cell}</div>)}
       </div>)}
     </div>
     <div className="@min-[640px]/list:hidden phone:block!">{rows.map(row => {
       const content = row.mobile ?? <span className="flex flex-wrap items-center gap-x-3 gap-y-1"><strong className="font-medium">{row.cells[0]}</strong>{row.cells.slice(1).map((cell, i) => <span className="min-w-0 break-words text-muted" key={i}>{cell}</span>)}</span>
-      return select ? <button type="button" key={row.id} aria-pressed={active === row.id} onClick={() => select(row.id)} className={`block min-h-14 w-full border-b border-line px-4 py-3 text-left hover:bg-hover ${active === row.id ? 'bg-hover' : ''}`}>{content}</button> : <div key={row.id} className="border-b border-line px-4 py-3">{content}</div>
+      return select ? <button type="button" key={row.id} aria-pressed={active === row.id} onClick={() => select(row.id)} className={`block min-h-14 w-full border-b border-line px-4 py-3 text-left hover:bg-hover ${active === row.id ? 'bg-accent-soft/50 ring-1 ring-inset ring-accent/25' : 'hover:bg-hover/70'}`}>{content}</button> : <div key={row.id} className="border-b border-line px-4 py-3">{content}</div>
     })}</div>
   </> : <Empty>{empty}</Empty>
 }
