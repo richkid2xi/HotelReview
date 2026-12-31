@@ -529,7 +529,20 @@ function LiveWorkspace({ data, setData, member, setMember, light, toggleTheme, r
       </main>
     </div>
     {action && <ActionDialog action={action} close={() => setAction(undefined)} />}
-    {announcementPopup && <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"><div className="w-full max-w-md rounded-2xl border border-line bg-pop p-5 shadow-xl"><p className="text-[11px] font-semibold tracking-wider text-accent uppercase">Announcement</p><h2 className="mt-1 text-lg font-semibold">{announcementPopup.title}</h2><p className="mt-3 whitespace-pre-wrap text-sm text-fg">{announcementPopup.body}</p><div className="mt-5 flex justify-end gap-2"><Button onClick={() => { api.clearNotifications([announcementPopup.id]).then(() => setData(old => old ? { ...old, notifications: old.notifications.filter(n => n.id !== announcementPopup.id) } : old)).catch(() => {}); setAnnouncementPopup(null) }}>Dismiss</Button><Button primary onClick={() => { if (!announcementPopup.read) { setData(old => old ? { ...old, notifications: old.notifications.map(n => n.id === announcementPopup.id ? { ...n, read: true } : n) } : old); api.markNotificationRead(announcementPopup.id).catch(() => {}) } setAnnouncementPopup(null) }}>Got it</Button></div></div></div>}
+    {announcementPopup && <div role="dialog" aria-modal="true" aria-labelledby="announcement-title" className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4 backdrop-blur-sm" onClick={e => { if (e.target === e.currentTarget) setAnnouncementPopup(null) }}><div className="flex max-h-[min(80dvh,32rem)] w-full max-w-[26rem] animate-[popover-in_180ms_ease-out] flex-col overflow-hidden rounded-2xl border border-line bg-pop shadow-2xl">
+      <div className="flex shrink-0 items-start justify-between gap-3 px-5 pt-4">
+        <div className="flex min-w-0 items-center gap-2 text-accent"><span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent-soft"><Icon name="bell" size={15} /></span><p className="text-[11px] font-semibold tracking-[0.12em] uppercase">Announcement</p></div>
+        <button type="button" aria-label="Close announcement" onClick={() => setAnnouncementPopup(null)} className="-mt-1 -mr-1.5 grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-fg phone:size-10"><Icon name="close" size={15} /></button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2.5 pb-5">
+        <h2 id="announcement-title" className="text-[15px] leading-snug font-semibold tracking-tight text-fg">{announcementPopup.title}</h2>
+        <p className="mt-2 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{announcementPopup.body}</p>
+      </div>
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-page/40 px-5 py-3">
+        <Button onClick={() => { api.clearNotifications([announcementPopup.id]).then(() => setData(old => old ? { ...old, notifications: old.notifications.filter(n => n.id !== announcementPopup.id) } : old)).catch(() => {}); setAnnouncementPopup(null) }}>Dismiss</Button>
+        <Button primary onClick={() => { if (!announcementPopup.read) { setData(old => old ? { ...old, notifications: old.notifications.map(n => n.id === announcementPopup.id ? { ...n, read: true } : n) } : old); api.markNotificationRead(announcementPopup.id).catch(() => {}) } setAnnouncementPopup(null) }}>Got it</Button>
+      </div>
+    </div></div>}
     {toast && <div role="status" className="fixed right-4 bottom-4 z-50 flex max-w-[calc(100%-2rem)] animate-[popover-in_220ms_ease-out] items-center gap-3 rounded-xl border border-line bg-pop pr-1 pl-4 shadow-xl phone:right-[calc(16px+var(--safe-right))] phone:bottom-[calc(16px+var(--safe-bottom))]"><span className="text-accent"><Icon name="check" /></span><span>{toast}</span><button type="button" aria-label="Dismiss notification" onClick={() => setToast('')} className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover"><Icon name="close" /></button></div>}
   </div>
 }
