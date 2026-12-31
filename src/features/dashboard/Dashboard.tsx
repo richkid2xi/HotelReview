@@ -24,7 +24,7 @@ function StatCard({ label, value, unit, delta, period, icon, inverse, featured, 
       <span className={featured ? 'text-accent' : 'text-muted/60'}><Icon name={icon} size={featured ? 17 : 14} /></span>
     </div>
     <p className={`${featured ? 'text-[34px]' : 'text-[24px]'} leading-none font-semibold tracking-[-.035em] tabular-nums animate-fade`}>{value}{unit && <span className={`ml-1.5 font-medium tracking-normal text-muted ${featured ? 'text-sm' : 'text-xs'}`}>{unit}</span>}</p>
-    <p className="text-xs text-muted"><span className={`font-semibold tabular-nums ${delta === 0 ? muted : positive ? 'text-good' : 'text-urgent'}`}>{arrow} {change}</span> vs previous {period} {period === 1 ? 'day' : 'days'}</p>
+    <p className="text-xs text-muted"><span className={`font-semibold tabular-nums ${delta === 0 ? muted : positive ? 'text-good' : 'text-urgent'}`}>{delta === 0 ? 'No change' : `${arrow} ${change}`}</span>{delta !== 0 && ` vs previous ${period} ${period === 1 ? 'day' : 'days'}`}</p>
   </section>
 }
 
@@ -210,7 +210,7 @@ export default function Dashboard({ hotel, reviews, openReviews, zones = [], all
       </section>}
 
       <div className="grid gap-4 sm:grid-cols-[1.35fr_1fr_1fr] phone:grid-cols-1!">
-        <StatCard featured delay={60} icon="star" label="Average rating" value={filtered.length ? rating.toFixed(1) : 'No ratings'} unit={filtered.length ? '/ 5' : undefined} period={period} delta={previous.length && filtered.length ? +(rating - mean(previous)).toFixed(1) : 0} />
+        <StatCard featured delay={60} icon="star" label="Average guest rating" value={filtered.length ? rating.toFixed(1) : 'No ratings'} unit={filtered.length ? '/ 5' : undefined} period={period} delta={previous.length && filtered.length ? +(rating - mean(previous)).toFixed(1) : 0} />
         <StatCard delay={110} icon="reviews" label="Reviews" value={filtered.length} period={period} delta={filtered.length - previous.length} />
         <StatCard delay={160} icon="alert" label="Low ratings (1–3)" value={lowNow} period={period} delta={lowNow - lowPrevious} inverse />
       </div>

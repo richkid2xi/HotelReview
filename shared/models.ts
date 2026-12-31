@@ -33,7 +33,7 @@ export type Review = {
 export type Spot = { id: string; zone: Zone; name?: string; scans: number; active: boolean; publicToken?: string; scanTimes?: number[] }
 export type Code = Spot
 
-export type NotificationKind = 'low-rating'
+export type NotificationKind = 'low-rating' | 'announcement'
 export type Notification = {
   id: string; at: number; kind: NotificationKind; title: string; body: string;
   email: boolean; read: boolean; role?: Role; userId?: string; reviewId?: string | number;

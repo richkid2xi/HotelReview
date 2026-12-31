@@ -196,7 +196,7 @@ export function createNotificationsRouter(ctx: AppContext): Router {
     ])
     res.json({
       unread,
-      items: rows.map(item => ({ id: item.id, at: item.createdAt.getTime(), kind: 'low-rating', title: item.title, body: item.body, email: Boolean(item.emailSentAt), read: Boolean(item.readAt), userId: item.userId, reviewId: item.reviewId ?? undefined })),
+      items: rows.map(item => ({ id: item.id, at: item.createdAt.getTime(), kind: item.kind.toLowerCase().replace('_', '-'), title: item.title, body: item.body, email: Boolean(item.emailSentAt), read: Boolean(item.readAt), userId: item.userId, reviewId: item.reviewId ?? undefined })),
     })
   })
 
@@ -213,6 +213,20 @@ export function createNotificationsRouter(ctx: AppContext): Router {
     const prisma = requirePrisma(ctx)
     const member = req.member as AuthMember
     await prisma.notification.updateMany({ where: { hotelId: member.hotelId, userId: member.id, readAt: null }, data: { readAt: new Date() } })
+    res.json({ ok: true })
+  })
+
+  router.delete('/', async (req, res) => {
+    const prisma = requirePrisma(ctx)
+    const member = req.member as AuthMember
+    const body = z.object({ ids: z.array(z.string().uuid()).max(100).optional(), all: z.boolean().optional() }).parse(req.body ?? {})
+    if (body.all) {
+      await prisma.notification.deleteMany({ where: { hotelId: member.hotelId, userId: member.id } })
+    } else if (body.ids?.length) {
+      await prisma.notification.deleteMany({ where: { hotelId: member.hotelId, userId: member.id, id: { in: body.ids } } })
+    } else {
+      await prisma.notification.deleteMany({ where: { hotelId: member.hotelId, userId: member.id, readAt: { not: null } } })
+    }
     res.json({ ok: true })
   })
 

@@ -29,7 +29,7 @@ async function publishedQuestionsForSpot(prisma: ReturnType<typeof requirePrisma
   return [...zoneQuestions, ...spotQuestions]
 }
 
-const COOLDOWN_MS = 6 * 3_600_000
+const COOLDOWN_MS = 15 * 60_000
 const IP_HOURLY_LIMIT = 60
 
 export function createGuestRouter(ctx: AppContext, deps: { guestLimiter: RequestHandler; lookupLimiter: RequestHandler }): Router {
@@ -48,8 +48,9 @@ export function createGuestRouter(ctx: AppContext, deps: { guestLimiter: Request
     const deviceHash = hashDevice(deviceRaw || req.ip || 'anonymous')
     let cooldown: { remainingMs: number; submittedAt: number } | null = null
     if (deviceRaw) {
+      const cooldownHash = hashDevice(deviceRaw)
       const windowStart = new Date(Date.now() - COOLDOWN_MS)
-      const recent = await prisma.review.findFirst({ where: { hotelId: spot.hotelId, spotId: spot.id, deviceHash, createdAt: { gte: windowStart } }, orderBy: { createdAt: 'desc' } })
+      const recent = await prisma.review.findFirst({ where: { hotelId: spot.hotelId, spotId: spot.id, deviceHash: cooldownHash, createdAt: { gte: windowStart } }, orderBy: { createdAt: 'desc' } })
       if (recent) {
         const remaining = COOLDOWN_MS - (Date.now() - recent.createdAt.getTime())
         cooldown = { remainingMs: Math.max(0, remaining), submittedAt: recent.createdAt.getTime() }
@@ -102,15 +103,16 @@ export function createGuestRouter(ctx: AppContext, deps: { guestLimiter: Request
     if (spotRecent >= spot.hourlyLimit) throw new AppError(429, 'SPOT_RATE_LIMIT', 'This feedback link has reached its limit for now. Try again later.')
     if (ipRecent >= IP_HOURLY_LIMIT) throw new AppError(429, 'IP_RATE_LIMIT', 'Too many submissions from this network. Try again later.')
 
-    const deviceRaw = req.header('x-device-id')?.trim() || body.deviceId || req.ip || 'anonymous'
-    const deviceHash = hashDevice(deviceRaw)
-    const windowStart = new Date(Date.now() - COOLDOWN_MS)
-    const recent = await prisma.review.findFirst({ where: { hotelId: spot.hotelId, spotId: spot.id, deviceHash, createdAt: { gte: windowStart } }, orderBy: { createdAt: 'desc' } })
-    if (recent) {
-      const remaining = COOLDOWN_MS - (Date.now() - recent.createdAt.getTime())
-      const hours = Math.floor(remaining / 3_600_000)
-      const mins = Math.max(1, Math.ceil((remaining % 3_600_000) / 60_000))
-      throw new AppError(429, 'DEVICE_LIMIT', `You already sent feedback for this spot. Please try again in ${hours ? `${hours} h ` : ''}${mins} min.`)
+    const deviceRaw = req.header('x-device-id')?.trim() || body.deviceId || ''
+    const deviceHash = deviceRaw ? hashDevice(deviceRaw) : hashDevice(`ip:${req.ip || 'unknown'}`)
+    if (deviceRaw) {
+      const windowStart = new Date(Date.now() - COOLDOWN_MS)
+      const recent = await prisma.review.findFirst({ where: { hotelId: spot.hotelId, spotId: spot.id, deviceHash, createdAt: { gte: windowStart } }, orderBy: { createdAt: 'desc' } })
+      if (recent) {
+        const remaining = COOLDOWN_MS - (Date.now() - recent.createdAt.getTime())
+        const mins = Math.max(1, Math.ceil(remaining / 60_000))
+        throw new AppError(429, 'DEVICE_LIMIT', `You already sent feedback for this spot. Please try again in ${mins} min.`)
+      }
     }
 
     const questions = await publishedQuestionsForSpot(prisma, spot.hotelId, spot.zoneId, spot.id)

@@ -49,7 +49,22 @@ export function createAuthRouter(ctx: AppContext, deps: { requireAuth: RequestHa
   router.post('/sign-in', deps.authLimiter, async (req, res) => {
     const prisma = prismaOrThrow()
     const body = signInSchema.parse(req.body)
-    const result = await ctx.adapters.auth.signIn({ email: body.email, password: body.password })
+    // Look up the hotel membership before relying on the auth adapter, so one-time passwords copied into the database still work.
+    const candidate = await prisma.user.findFirst({
+      where: { email: body.email, status: { in: ['ACTIVE', 'INVITED'] } },
+      include: { zones: { select: { zoneId: true } } },
+      orderBy: { createdAt: 'asc' },
+    })
+    let result = null as Awaited<ReturnType<typeof ctx.adapters.auth.signIn>>
+    if (candidate?.otpExpiresAt) {
+      if (candidate.otpExpiresAt.getTime() < Date.now()) throw unauthorized('This one-time password has expired. Ask Revanta support for a new one.', 'OTP_EXPIRED')
+      if (!candidate.otpHash || !verifyPassword(body.password, candidate.otpHash)) throw unauthorized('Email or password is incorrect.', 'INVALID_CREDENTIALS')
+      // Make sure the sign-in backend accepts the one-time password, then sign in.
+      if (candidate.authUserId) await ctx.adapters.auth.setPassword(candidate.authUserId, body.password).catch(() => undefined)
+      result = await ctx.adapters.auth.signIn({ email: body.email, password: body.password })
+    } else {
+      result = await ctx.adapters.auth.signIn({ email: body.email, password: body.password })
+    }
     if (!result) throw unauthorized('Email or password is incorrect.', 'INVALID_CREDENTIALS')
     const [admin, user] = await Promise.all([
       prisma.platformAdmin.findUnique({ where: { authUserId: result.authUserId } }),

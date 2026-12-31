@@ -123,6 +123,7 @@ function LiveWorkspace({ data, setData, member, setMember, light, toggleTheme, r
   const phone = usePhone()
   const compact = desktopCompact && !phone
   const [menu, setMenu] = useState<'notifications' | 'account'>()
+  const [announcementPopup, setAnnouncementPopup] = useState<Notification | null>(null)
   const [globalQuery, setGlobalQuery] = useState('')
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>({})
   const [reviewKey, setReviewKey] = useState(0)
@@ -418,6 +419,11 @@ function LiveWorkspace({ data, setData, member, setMember, light, toggleTheme, r
   const todayLow = todayReviews.filter(review => review.rating <= 3 && review.status === 'New').length
   const unreadCount = notifications.filter(item => !item.read).length
   const unread = unreadCount > 0
+  const unreadAnnouncements = notifications.filter(item => !item.read && item.kind === 'announcement')
+  useEffect(() => {
+    if (announcementPopup) return
+    if (unreadAnnouncements.length) setAnnouncementPopup(unreadAnnouncements[0])
+  }, [notifications]) // eslint-disable-line react-hooks/exhaustive-deps
   const page = canOpen(member, route) ? route === 'billing' ? 'settings' : route : 'dashboard'
   const pageTitle = titles[page]
   const guestSpot = route.startsWith('guest/') ? spots.find(spot => encodeURIComponent(spot.publicToken ?? spot.id) === route.slice(6)) : undefined
@@ -479,7 +485,7 @@ function LiveWorkspace({ data, setData, member, setMember, light, toggleTheme, r
           <button ref={accountButton} type="button" aria-label={`Account: ${member.name}`} aria-expanded={menu === 'account'} onClick={() => setMenu(menu === 'account' ? undefined : 'account')} className={`${control} size-9`}><Avatar name={member.name} /></button>
           {menu && <section id="header-popover" aria-label={menu === 'notifications' ? 'Notifications' : 'Account'} className="absolute top-13 right-0 max-h-[min(28rem,calc(100dvh-5rem))] w-[min(21rem,calc(100vw-2rem))] animate-[popover-in_180ms_ease-out] overflow-y-auto rounded-2xl border border-line bg-pop shadow-xl">
             {menu === 'notifications' ? <>
-              <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2"><div><h2 className="text-base font-semibold">Notifications</h2><p className="text-muted">{unreadCount} unread</p></div>{unread && <Button onClick={markAllRead}>Mark all read</Button>}</div>
+              <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2"><div><h2 className="text-base font-semibold">Notifications</h2><p className="text-muted">{unreadCount} unread</p></div><div className="flex gap-2"><Button onClick={markAllRead} disabled={!unread}>Mark all read</Button><Button onClick={() => { api.clearNotifications().then(() => setData(old => old ? { ...old, notifications: [] } : old)).catch(() => notify('Could not clear notifications.')) }}>Clear</Button></div></div>
               {(readOnly || billingView.stage === 'Past due' || (billingView.trialDays !== null && billingView.trialDays <= 7)) && allows(member, 'billing') && <button type="button" onClick={billingSettings} className="flex min-h-12 w-full items-center gap-2 border-b border-line px-4 text-left font-semibold hover:bg-hover"><Icon name="billing" />{readOnly ? 'Workspace is read-only' : billingView.stage === 'Past due' ? 'Payment past due' : 'Trial ending soon'}</button>}
               {preferences.summary && canViewReviews && <div className="border-b border-line px-4 py-3"><p className="font-semibold">Daily manager summary</p><p className="mt-1 text-muted">{todayReviews.length} {todayReviews.length === 1 ? 'review' : 'reviews'}{todayReviews.length ? ` · ${mean(todayReviews).toFixed(1)} / 5` : ''} · {todayLow} low {todayLow === 1 ? 'rating is' : 'ratings are'} New</p></div>}
               {notifications.length ? <ul className="divide-y divide-line">{notifications.slice(0, 12).map(item => <li key={item.id}><button type="button" onClick={() => openNotification(item)} className={`flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-hover ${item.read ? '' : 'bg-accent-soft'}`}><span className="grid size-8 shrink-0 place-items-center rounded-full bg-urgent/12 text-urgent"><Icon name="alert" /></span><span className="min-w-0 flex-1"><span className="block font-medium">{item.title}</span><span className="mt-0.5 block break-words text-xs text-muted">{item.body}</span><span className="mt-0.5 block text-[11px] text-muted">{new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(item.at)}</span></span>{!item.read && <span className="size-2 shrink-0 rounded-full bg-accent" aria-label="Unread" />}<Icon name="next" size={15} /></button></li>)}</ul> : <p className="px-4 py-5 text-muted">No notifications. Low rating alerts appear here when a guest gives 1–3 stars.</p>}
@@ -509,6 +515,7 @@ function LiveWorkspace({ data, setData, member, setMember, light, toggleTheme, r
       </main>
     </div>
     {action && <ActionDialog action={action} close={() => setAction(undefined)} />}
+    {announcementPopup && <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"><div className="w-full max-w-md rounded-2xl border border-line bg-pop p-5 shadow-xl"><p className="text-[11px] font-semibold tracking-wider text-accent uppercase">Announcement</p><h2 className="mt-1 text-lg font-semibold">{announcementPopup.title}</h2><p className="mt-3 whitespace-pre-wrap text-sm text-fg">{announcementPopup.body}</p><div className="mt-5 flex justify-end gap-2"><Button onClick={() => { api.clearNotifications([announcementPopup.id]).then(() => setData(old => old ? { ...old, notifications: old.notifications.filter(n => n.id !== announcementPopup.id) } : old)).catch(() => {}); setAnnouncementPopup(null) }}>Dismiss</Button><Button primary onClick={() => { if (!announcementPopup.read) { setData(old => old ? { ...old, notifications: old.notifications.map(n => n.id === announcementPopup.id ? { ...n, read: true } : n) } : old); api.markNotificationRead(announcementPopup.id).catch(() => {}) } setAnnouncementPopup(null) }}>Got it</Button></div></div></div>}
     {toast && <div role="status" className="fixed right-4 bottom-4 z-50 flex max-w-[calc(100%-2rem)] animate-[popover-in_220ms_ease-out] items-center gap-3 rounded-xl border border-line bg-pop pr-1 pl-4 shadow-xl phone:right-[calc(16px+var(--safe-right))] phone:bottom-[calc(16px+var(--safe-bottom))]"><span className="text-accent"><Icon name="check" /></span><span>{toast}</span><button type="button" aria-label="Dismiss notification" onClick={() => setToast('')} className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover"><Icon name="close" /></button></div>}
   </div>
 }

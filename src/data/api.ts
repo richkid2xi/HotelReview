@@ -162,6 +162,7 @@ export const api = {
   analytics: (period = 30, zoneId?: string) => request(`/analytics?period=${period}${zoneId ? `&zoneId=${encodeURIComponent(zoneId)}` : ''}`),
   markNotificationRead: (id: string) => request(`/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' }),
   markAllNotificationsRead: () => request('/notifications/read-all', { method: 'POST' }),
+  clearNotifications: (ids?: string[], all?: boolean) => request('/notifications', { method: 'DELETE', body: { ...(ids ? { ids } : {}), ...(all ? { all: true } : {}) } }),
   auditExportUrl: () => `${base}/audit/export`,
   guest: (token: string) => request<{ hotel: { name: string; logo: string }; spot: { id: string; name: string; zone: string; zoneId: string; active: boolean }; closed: boolean; questions: Question[]; cooldown?: { remainingMs: number; submittedAt: number } | null }>(`/guest/${encodeURIComponent(token)}`, { token: '', headers: { 'x-device-id': deviceId() } }),
   guestSubmit: (token: string, entry: { rating: number; values: Record<string, string>; comment: string; contact: string; name?: string; anonymous?: boolean }) => request<{ reference: string; status: string }>(`/guest/${encodeURIComponent(token)}/reviews`, { method: 'POST', token: '', headers: { 'x-device-id': deviceId() }, body: entry }),
