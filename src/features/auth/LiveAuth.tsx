@@ -175,6 +175,54 @@ function LiveSignup({ finish, close }: { finish: (input: TrialInput & { password
   </>
 }
 
+export function LiveResetPassword({ light, toggleTheme, logo, goLogin }: {
+  light: boolean; toggleTheme: () => void; logo: ReactNode; goLogin: () => void
+}) {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+  const token = (() => {
+    try {
+      const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+      const query = new URLSearchParams(window.location.search)
+      return hash.get('access_token') || query.get('access_token') || query.get('token') || ''
+    } catch { return '' }
+  })()
+  const linkError = (() => {
+    try {
+      const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+      const query = new URLSearchParams(window.location.search)
+      return hash.get('error_description') || query.get('error_description') || ''
+    } catch { return '' }
+  })()
+  const shell = (children: ReactNode) => <AccessShell light={light} toggleTheme={toggleTheme} logo={logo}>{children}</AccessShell>
+  if (done) return shell(<div className="animate-[popover-in_220ms_ease-out]"><h1 className="mb-3 text-3xl font-semibold tracking-tight sm:text-4xl">Password updated</h1><p className="text-muted">Your password is changed. Sign in with your new password.</p><div className="mt-5"><Button primary onClick={goLogin}>Go to sign in</Button></div></div>)
+  if (!token) return shell(<div className="animate-[popover-in_220ms_ease-out]"><h1 className="mb-3 text-3xl font-semibold tracking-tight sm:text-4xl">Reset password</h1><p role="alert" className={issue}>{linkError || 'This reset link is invalid or has expired. Request a new link from the login page.'}</p><button type="button" className={`${link} mt-4`} onClick={goLogin}>Back to log in</button></div>)
+  return shell(<div className="animate-[popover-in_220ms_ease-out]"><h1 className="mb-2 text-3xl font-semibold tracking-tight sm:text-4xl">Choose a new password</h1><p className="mb-5 text-muted">Use at least 12 characters.</p>
+    <form className="grid gap-3" onSubmit={async e => {
+      e.preventDefault()
+      if (busy) return
+      const data = new FormData(e.currentTarget)
+      const next = String(data.get('password') ?? '')
+      if (next.length < minPassword) { setError('Use at least 12 characters.'); return }
+      if (next !== String(data.get('confirmation') ?? '')) { setError('Passwords don’t match.'); return }
+      setBusy(true); setError('')
+      try {
+        await api.resetPassword(token, next)
+        try { window.history.replaceState(null, '', '/reset-password') } catch { /* History may be unavailable. */ }
+        setDone(true)
+      } catch (err) { setError(message(err)) }
+      finally { setBusy(false) }
+    }}>
+      <Password title="New password" />
+      <Password name="confirmation" title="Confirm new password" placeholder="Re-enter new password" />
+      {error && <p role="alert" className={issue}>{error}</p>}
+      <Button primary type="submit" disabled={busy}>{busy ? 'Saving…' : 'Reset password'}</Button>
+      <button type="button" className={link} onClick={goLogin}>Back to log in</button>
+    </form>
+  </div>)
+}
+
 export function LiveChangePassword({ light, toggleTheme, logo, member, firstLogin, onDone, cancel }: {
   light: boolean; toggleTheme: () => void; logo: ReactNode; member: Member; firstLogin?: boolean; onDone: (member: Member) => void; cancel: () => void
 }) {

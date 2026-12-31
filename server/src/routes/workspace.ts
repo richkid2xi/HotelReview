@@ -153,7 +153,7 @@ export function createWorkspaceRouter(ctx: AppContext): Router {
       templates,
       members,
       notifications: notifications.map(item => ({
-        id: item.id, at: item.createdAt.getTime(), kind: 'low-rating' as const, title: item.title, body: item.body,
+        id: item.id, at: item.createdAt.getTime(), kind: item.kind === 'ANNOUNCEMENT' ? 'announcement' as const : 'low-rating' as const, title: item.title, body: item.body,
         email: Boolean(item.emailSentAt), read: Boolean(item.readAt), userId: item.userId, reviewId: item.reviewId ?? undefined,
       })),
       reviews: reviews.map(review => reviewOut(review, now)),

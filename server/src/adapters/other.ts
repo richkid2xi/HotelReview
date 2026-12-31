@@ -80,7 +80,7 @@ export function createSupabaseAuthAdapter(env: Env): AuthAdapter {
     },
     async requestPasswordReset(email) {
       const clean = email.trim().toLowerCase()
-      const { data, error } = await admin.auth.admin.generateLink({ type: 'recovery', email: clean })
+      const { data, error } = await admin.auth.admin.generateLink({ type: 'recovery', email: clean, options: { redirectTo: `${env.appUrl}/reset-password` } })
       if (error || !data) return null
       const properties = data.properties as { action_link?: string } | undefined
       return properties?.action_link ? { link: properties.action_link } : null

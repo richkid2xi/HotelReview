@@ -140,6 +140,7 @@ export const api = {
   } }),
   changePassword: (newPassword: string, currentPassword?: string) => request<{ member: Member }>('/auth/change-password', { method: 'POST', body: { newPassword, ...(currentPassword ? { currentPassword } : {}) } }),
   forgotPassword: (email: string) => request<{ ok: boolean; message?: string }>('/auth/forgot-password', { method: 'POST', body: { email }, token: '' }),
+  resetPassword: (accessToken: string, newPassword: string) => request<{ ok: boolean }>('/auth/reset-password', { method: 'POST', token: '', body: { accessToken, newPassword } }),
   signOut: () => request('/auth/sign-out', { method: 'POST' }),
   workspace: (signal?: AbortSignal) => request<WorkspaceData>('/workspace', { signal }),
   reviewsExportUrl: () => `${base}/reviews/export`,

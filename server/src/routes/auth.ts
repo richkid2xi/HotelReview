@@ -207,6 +207,22 @@ export function createAuthRouter(ctx: AppContext, deps: { requireAuth: RequestHa
     res.json({ ok: true })
   })
 
+  router.post('/reset-password', deps.authLimiter, async (req, res) => {
+    const prisma = prismaOrThrow()
+    const body = z.object({ accessToken: z.string().min(10).max(4096), newPassword: passwordSchema }).parse(req.body)
+    const verified = await ctx.adapters.auth.verifyToken(body.accessToken)
+    if (!verified) throw unauthorized('This reset link is invalid or has expired. Request a new one.', 'RESET_LINK_INVALID')
+    const user = await prisma.user.findFirst({ where: { authUserId: verified.id }, orderBy: { createdAt: 'asc' } })
+    if (!user) throw forbidden('No workspace was found for this account.', 'NO_MEMBERSHIP')
+    if (user.status === 'DEACTIVATED' || user.status === 'ARCHIVED') throw forbidden('This account is inactive. Contact your workspace owner.', 'ACCOUNT_INACTIVE')
+    await ctx.adapters.auth.setPassword(verified.id, body.newPassword)
+    await prisma.$transaction(async tx => {
+      const updated = await tx.user.update({ where: { id: user.id }, data: { firstLogin: false, status: user.status === 'INVITED' ? 'ACTIVE' : user.status, otpHash: null, otpExpiresAt: null } })
+      await tx.auditLog.create({ data: { hotelId: user.hotelId, actorId: user.id, action: 'Account security', target: updated.name, details: 'Password reset from recovery link.' } })
+    })
+    res.json({ ok: true })
+  })
+
   router.post('/sign-out', deps.requireAuth, async (req, res) => {
     const member = req.member as AuthMember
     if (ctx.prisma) await writeAudit(ctx.prisma, { hotelId: member.hotelId, actorId: member.id, action: 'Sign-out', target: 'Revanta workspace', details: 'Member signed out.' })

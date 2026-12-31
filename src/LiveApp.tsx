@@ -17,7 +17,7 @@ import { allows, locationsOf, statusOf, zoneNameOf } from '@/features/team/permi
 import { AccessShell } from '@/features/auth/Auth'
 import { currentPolicyVersion } from '@/features/auth/policy-constants'
 import { PolicyNotices } from '@/features/auth/Policy'
-import { LiveAccess, LiveChangePassword } from '@/features/auth/LiveAuth'
+import { LiveAccess, LiveChangePassword, LiveResetPassword } from '@/features/auth/LiveAuth'
 import { billingStatus } from '@/features/settings/plans'
 import { Reviews } from '@/features/reviews/Reviews'
 import { mean, withCurrentDay } from '@/features/reviews/review-metrics'
@@ -40,11 +40,15 @@ const navigation = [
   ['dashboard', 'Dashboard', 'dashboard'], ['reviews', 'Reviews', 'reviews'], ['qr-codes', 'Spots & QR', 'qr'],
   ['questions', 'Questions', 'questions'], ['analytics', 'Analytics', 'analytics'], ['team', 'Team', 'team'], ['settings', 'Settings', 'settings'],
 ] as const satisfies readonly (readonly [string, string, IconName])[]
-const titles: Record<string, string> = { ...Object.fromEntries(navigation.map(([id, title]) => [id, title])), help: 'Help', billing: 'Billing', login: 'Sign in', 'change-password': 'Change password', status: 'Review status' }
+const titles: Record<string, string> = { ...Object.fromEntries(navigation.map(([id, title]) => [id, title])), help: 'Help', billing: 'Billing', login: 'Sign in', 'change-password': 'Change password', 'reset-password': 'Reset password', status: 'Review status' }
 const routeGrants: Record<string, 'reviews' | 'spots' | 'questions' | 'analytics' | 'team'> = { reviews: 'reviews', 'qr-codes': 'spots', questions: 'questions', analytics: 'analytics', team: 'team' }
 const canOpen = (member: Member, route: string) => !Object.hasOwn(routeGrants, route) || allows(member, routeGrants[route])
 const pageDescriptions: Record<string, string> = { dashboard: 'Guest feedback and service performance at a glance.', reviews: 'Read guest feedback, act on it, and mark it Read or Resolved.', 'qr-codes': 'Organize zones and spots and manage their guest QR codes.', questions: 'Set the guest form for the hotel, a zone, or a spot.', analytics: 'Explore ratings, volume, and resolution trends.', team: 'Manage access, permissions, and member activity.', settings: 'Manage your hotel profile and workspace preferences.', billing: 'Review your plan, usage, and invoices.', help: 'Quick guides for the Revanta workspace.' }
 const getRoute = () => {
+  try {
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+    if (hash.get('type') === 'recovery' && hash.get('access_token')) return 'reset-password'
+  } catch { /* Ignore a malformed hash. */ }
   const path = window.location.pathname.replace(/^\/+/, '')
   const route = path || 'dashboard'
   return route.startsWith('guest/') || route.startsWith('review/') || route.startsWith('status') || Object.hasOwn(titles, route) ? route : 'dashboard'
@@ -68,8 +72,9 @@ export default function LiveApp() {
   useEffect(() => { const changed = () => setRoute(getRoute()); window.addEventListener('popstate', changed); return () => window.removeEventListener('popstate', changed) }, [])
   const [token, setTokenState] = useState(() => getToken())
   const [admin, setAdmin] = useState<AdminProfile | null>(() => (getToken() ? getStoredAdmin() : null))
-  const [member, setMember] = useState<Member | null>(null)
+  const [member, setMember] = useState<Member | null>(() => { try { return getToken() ? JSON.parse(localStorage.getItem('revanta.pendingMember') || 'null') as Member | null : null } catch { return null } })
   const [needsChange, setNeedsChange] = useState(false)
+  const profileFetch = useRef(false)
   const [data, setData] = useState<WorkspaceData | null>(null)
   const [loading, setLoading] = useState(Boolean(token))
   const [bootError, setBootError] = useState('')
@@ -78,11 +83,13 @@ export default function LiveApp() {
   const signOut = useCallback(async () => {
     try { await api.signOut() } catch { /* The session is cleared locally either way. */ }
     setToken(''); setTokenState(''); setMember(null); setData(null); setNeedsChange(false); setAdmin(null); setStoredAdmin(null)
+    try { localStorage.removeItem('revanta.pendingMember') } catch { /* Storage may be unavailable. */ }
     window.history.replaceState(null, '', '/login'); setRoute(getRoute())
   }, [])
   const load = useCallback(async (activeToken: string, signal?: AbortSignal) => {
     const workspace = await api.workspace(signal)
     setData(workspace); setMember(workspace.member); setNeedsChange(false); setBootError('')
+    try { localStorage.removeItem('revanta.pendingMember') } catch { /* Storage may be unavailable. */ }
     void activeToken
   }, [])
   const reload = useCallback(() => load(token), [token, load])
@@ -92,21 +99,28 @@ export default function LiveApp() {
     setLoading(true)
     load(token, controller.signal).catch((error: unknown) => {
       if (controller.signal.aborted) return
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      if (error instanceof ApiError && error.code === 'PASSWORD_CHANGE_REQUIRED') {
+        setNeedsChange(true)
+        if (!member && !profileFetch.current) {
+          profileFetch.current = true
+          api.request<{ member: Member }>('/me', { method: 'GET' }).then(result => setMember(result.member)).catch(() => { setToken(''); setTokenState('') })
+        }
+      } else if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         setToken(''); setTokenState(''); setMember(null)
-        if (error.code === 'PASSWORD_CHANGE_REQUIRED') setNeedsChange(true)
       } else setBootError(errText(error))
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
   }, [token, load, attempt, admin])
 
   if (route.startsWith('guest/') || route.startsWith('review/') || route.startsWith('status')) return <LiveGuestRoute />
+  if (route === 'reset-password') return <LiveResetPassword light={light} toggleTheme={toggleTheme} logo={<Logo />} goLogin={() => { setToken(''); setTokenState(''); setMember(null); setData(null); setAdmin(null); setStoredAdmin(null); window.history.replaceState(null, '', '/login'); setRoute(getRoute()) }} />
   if (admin && token) return <AdminApp admin={admin} light={light} toggleTheme={toggleTheme} signOut={signOut} />
   if (!token) return <LiveAccess light={light} toggleTheme={toggleTheme} logo={<Logo />} onAdminSignedIn={(newToken, profile) => { setToken(newToken); setTokenState(newToken); setStoredAdmin(profile); setAdmin(profile); setNeedsChange(false); setBootError(''); window.history.replaceState(null, '', '/admin') }} onSignedIn={(newToken, newMember, requiresChange) => {
     setToken(newToken); setTokenState(newToken); setMember(newMember); setNeedsChange(requiresChange); setStoredAdmin(null); setAdmin(null)
+    try { if (requiresChange) localStorage.setItem('revanta.pendingMember', JSON.stringify(newMember)); else localStorage.removeItem('revanta.pendingMember') } catch { /* Storage may be unavailable. */ }
     window.history.replaceState(null, '', requiresChange ? '/change-password' : '/dashboard'); setRoute(getRoute())
   }} />
-  if (needsChange && member) return <LiveChangePassword light={light} toggleTheme={toggleTheme} logo={<Logo />} member={member}     firstLogin onDone={updated => { setMember(updated); setNeedsChange(false); window.history.replaceState(null, '', '/dashboard'); setRoute(getRoute()); setAttempt(n => n + 1) }} cancel={() => void signOut()} />
+  if (needsChange && member) return <LiveChangePassword light={light} toggleTheme={toggleTheme} logo={<Logo />} member={member}     firstLogin onDone={updated => { setMember(updated); setNeedsChange(false); try { localStorage.removeItem('revanta.pendingMember') } catch { /* Storage may be unavailable. */ }; window.history.replaceState(null, '', '/dashboard'); setRoute(getRoute()); setAttempt(n => n + 1) }} cancel={() => void signOut()} />
   if (loading && !data) return <AccessShell light={light} toggleTheme={toggleTheme} logo={<Logo />}><h1 className="mb-2 text-2xl font-semibold">Opening your workspace</h1><p role="status" className="text-muted">Connecting to the workspace service.</p></AccessShell>
   if (bootError && !data) return <AccessShell light={light} toggleTheme={toggleTheme} logo={<Logo />}><h1 className="mb-2 text-2xl font-semibold">Workspace unavailable</h1><p role="alert" className="text-muted">{bootError}</p><div className="mt-4 flex gap-2"><Button primary onClick={() => setAttempt(n => n + 1)}>Try again</Button><Button onClick={() => void signOut()}>Sign out</Button></div></AccessShell>
   if (!member || !data) return <AccessShell light={light} toggleTheme={toggleTheme} logo={<Logo />}><h1 className="mb-2 text-2xl font-semibold">Session ended</h1><p className="text-muted">Sign in again to open the workspace.</p><div className="mt-4"><Button primary onClick={() => { setTokenState(''); setToken('') }}>Go to sign in</Button></div></AccessShell>
